@@ -1,0 +1,84 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self' https://api.github.com; manifest-src 'self'; worker-src 'self'; base-uri 'none'; form-action 'none'">
+  <meta name="referrer" content="no-referrer">
+  <meta name="robots" content="noindex">
+  <title>AI Watch</title>
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-title" content="AI Watch">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="theme-color" content="#0E0F11" media="(prefers-color-scheme: dark)">
+  <meta name="theme-color" content="#D9DBDF" media="(prefers-color-scheme: light)">
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="apple-touch-icon" href="icons/icon-180.png">
+  <link rel="icon" href="icons/icon-192.png">
+  <link rel="stylesheet" href="theme.css">
+</head>
+<body>
+  <main class="wrap">
+    <header class="chassis">
+      <div class="title">
+        <h1>AI Watch</h1>
+        <p id="updated" class="muted" aria-live="polite"></p>
+      </div>
+      <div class="tools">
+        <button id="refresh" type="button" class="iconbtn" aria-label="Refresh" hidden>↻</button>
+        <button id="settings-btn" type="button" class="iconbtn" aria-label="Settings" hidden>⚙︎</button>
+      </div>
+    </header>
+
+    <div id="banner" class="banner glass" role="status" hidden></div>
+
+    <section id="setup" class="glass" hidden>
+      <h2>Connect your numbers</h2>
+      <p id="install-hint" class="notice" hidden>First tap Share, then <b>Add to Home Screen</b>. Open AI Watch from the new icon and paste the token there: the installed app keeps its own storage.</p>
+      <ol>
+        <li>Create a <a href="https://github.com/settings/personal-access-tokens/new" target="_blank" rel="noopener noreferrer">fine-grained GitHub token</a>.</li>
+        <li>Repository access: <b>only</b> <code>ai-watch-data</code>.</li>
+        <li>Repository permission: <b>Contents: Read-only</b>.</li>
+        <li>Paste it below. It stays in this app and is sent only to GitHub.</li>
+      </ol>
+      <form id="token-form" autocomplete="off">
+        <label for="token">GitHub token</label>
+        <input id="token" type="password" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false">
+        <p id="token-error" class="error" role="alert" hidden>That does not look like a GitHub token.</p>
+        <button type="submit" class="primary">Save token</button>
+      </form>
+    </section>
+
+    <div id="dash" hidden>
+      <div id="meters" class="meters"></div>
+      <section id="pool" class="glass" aria-labelledby="pool-title">
+        <h2 id="pool-title">agy Claude/GPT pool</h2>
+        <div id="pool-body"></div>
+      </section>
+      <section id="models" class="glass" aria-labelledby="models-title">
+        <div class="head">
+          <h2 id="models-title">agy models</h2>
+          <div class="segmented" role="group" aria-label="Time window">
+            <button type="button" data-window="five_hour" aria-pressed="false">5h</button>
+            <button type="button" data-window="seven_day" aria-pressed="true">7d</button>
+          </div>
+        </div>
+        <div id="models-body"></div>
+        <p class="muted small">Tokens used through agy on your Mac (input + output; cache reads not counted).</p>
+      </section>
+      <footer id="asof" class="muted small"></footer>
+    </div>
+
+    <dialog id="settings" class="glass" aria-labelledby="settings-title">
+      <h2 id="settings-title">Settings</h2>
+      <button id="copy-widget" type="button">Copy widget script</button>
+      <p id="copy-status" class="muted small" aria-live="polite">For the free Scriptable app: new script, paste, run once to add the token.</p>
+      <button id="replace-token" type="button">Replace token</button>
+      <button id="remove-token" type="button" class="danger">Remove token</button>
+      <button id="close-settings" type="button" class="primary">Done</button>
+    </dialog>
+  </main>
+  <script src="core.js" defer></script>
+  <script src="app.js" defer></script>
+</body>
+</html>
