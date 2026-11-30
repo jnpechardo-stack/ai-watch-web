@@ -1,0 +1,881 @@
+'use strict';
+
+const fs = require('node:fs');
+const path = require('node:path');
+const vm = require('node:vm');
+const { execFileSync } = require('node:child_process');
+
+const ROOT = path.join(__dirname, '..');
+
+let passed = 0;
+let failed = 0;
+
+const origConsole = {
+  log: console.log.bind(console),
+  warn: console.warn.bind(console),
+  error: console.error.bind(console),
+  info: console.info.bind(console),
+  debug: console.debug.bind(console),
+};
+
+function ok(name, condition, extra) {
+  if (condition) {
+    passed++;
+  } else {
+    failed++;
+    origConsole.error('FAIL:', name, extra !== undefined ? extra : '');
+  }
+}
+
+function makeStorage(initial) {
+  const store = new Map(initial ? Object.entries(initial) : []);
+  return {
+    _map: store,
+    getItem(k) { return store.has(k) ? store.get(k) : null; },
+    setItem(k, v) { store.set(k, String(v)); },
+    removeItem(k) { store.delete(k); },
+    clear() { store.clear(); },
+  };
+}
+
+function makeThrowingStorage() {
+  const boom = () => { throw new Error('storage unavailable'); };
+  return { getItem: boom, setItem: boom, removeItem: boom };
+}
+
+function spyConsole() {
+  const calls = [];
+  for (const m of ['log', 'warn', 'error', 'info', 'debug']) {
+    console[m] = (...args) => { calls.push([m, ...args]); };
+  }
+  return {
+    calls,
+    restore() {
+      for (const m of ['log', 'warn', 'error', 'info', 'debug']) {
+        console[m] = origConsole[m];
+      }
+    },
+  };
+}
+
+async function testCore() {
+  globalThis.localStorage = makeStorage();
+  globalThis.fetch = async () => { throw new Error('unexpected fetch'); };
+  const core = require(path.join(ROOT, 'core.js'));
+  const NOW = 1700000000;
+  const VALID_PAT = 'github_pat_' + 'A1b2_'.repeat(8);
+  const OTHER_PAT = 'github_pat_' + 'Z9y8_'.repeat(8);
+
+  // A.1 sanitize
+  ok('sanitize rejects null', core.sanitize(null) === null);
+  ok('sanitize rejects array', core.sanitize([]) === null);
+  ok('sanitize rejects string', core.sanitize('hello') === null);
+  ok('sanitize rejects wrong schema', core.sanitize({ schema: 2, published_at: NOW }) === null);
+  ok('sanitize rejects missing published_at', core.sanitize({ schema: 1 }) === null);
+  ok('sanitize rejects ms published_at', core.sanitize({ schema: 1, published_at: NOW * 1000 }) === null);
+
+  const dirty = {
+    schema: 1,
+    published_at: NOW,
+    token: 'secret_a',
+    cost_usd: 12.34,
+    session: 'sess_1',
+    prompt: 'prompt_1',
+    claude: {
+      saved_at: NOW - 10,
+      token: 'secret_b',
+      five_hour: { used_percentage: 25, resets_at: NOW + 3600, cost_usd: 1.5, prompt: 'p_in' },
+      seven_day: { used_percentage: 50, resets_at: NOW + 86400, session: 'sess_2' },
+    },
+    agy: {
+      saved_at: NOW - 20,
+      session: 'sess_3',
+      gemini_5h: { used_percentage: 10, resets_at: NOW + 1000, token: 'secret_c' },
+      gemini_7d: { used_percentage: 20, resets_at: NOW + 2000, cost_usd: 2.2 },
+      other_5h: { used_percentage: 30, resets_at: NOW + 3000, prompt: 'p_in2' },
+      other_7d: { used_percentage: 40, resets_at: NOW + 4000, token: 'secret_d' },
+    },
+    models: {
+      saved_at: NOW - 30,
+      prompt: 'p_in3',
+      five_hour: [{
+        family: 'claude-sonnet-5-5',
+        calls: 3,
+        input_tokens: 100,
+        output_tokens: 50,
+        cache_read_tokens: 10,
+        token: 'secret_e',
+        cost_usd: 3.3,
+        session: 'sess_4',
+        prompt: 'p_in4',
+      }],
+      seven_day: [{
+        family: 'gemini-4-neon',
+        calls: 5,
+        input_tokens: 200,
+        output_tokens: 100,
+        cache_read_tokens: 20,
+        cost_usd: 4.4,
+      }],
+    },
+  };
+  const cleaned = core.sanitize(dirty);
+  const cleanedJson = JSON.stringify(cleaned);
+  for (const key of ['token', 'cost_usd', 'session', 'prompt']) {
+    ok(`sanitize drops unknown key ${key}`, cleaned !== null && !cleanedJson.includes(`"${key}":`), cleanedJson);
+  }
+  ok('sanitize drops injected values', !/secret_|sess_|p_in/.test(cleanedJson), cleanedJson);
+
+  const badWins = core.sanitize({
+    schema: 1,
+    published_at: NOW,
+    claude: {
+      saved_at: NOW,
+      five_hour: { used_percentage: NaN, resets_at: NOW + 100 },
+      seven_day: { used_percentage: '50', resets_at: NOW + 100 },
+    },
+    agy: {
+      saved_at: NOW,
+      gemini_5h: { used_percentage: Infinity, resets_at: NOW + 100 },
+      gemini_7d: { used_percentage: -Infinity, resets_at: NOW + 100 },
+    },
+  });
+  ok('sanitize NaN pct -> null window', badWins.claude.five_hour === null);
+  ok('sanitize string pct -> null window', badWins.claude.seven_day === null);
+  ok('sanitize Infinity pct -> null window', badWins.agy.gemini_5h === null);
+  ok('sanitize -Infinity pct -> null window', badWins.agy.gemini_7d === null);
+
+  const badModelsPayload = JSON.parse(JSON.stringify({
+    schema: 1,
+    published_at: NOW,
+    models: {
+      saved_at: NOW,
+      five_hour: [
+        { family: '<img>', calls: 1 },
+        { family: 'claude-' + 'a'.repeat(100), calls: 1 },
+        { family: 'Claude-Sonnet', calls: 1 },
+        { family: 'claude-sonnet-5-5', calls: -5, input_tokens: '10', output_tokens: -1, cache_read_tokens: 'bad' },
+      ],
+      seven_day: Array.from({ length: 50 }, (_, i) => ({
+        family: 'gemini-4-neon',
+        calls: i,
+        input_tokens: 10,
+        output_tokens: 5,
+        cache_read_tokens: 0,
+      })),
+    },
+  }));
+  badModelsPayload.models.five_hour.unshift(JSON.parse('{"family":"__proto__","calls":1}'));
+  const sanitizedModels = core.sanitize(badModelsPayload);
+  ok('sanitize drops bad model families', sanitizedModels.models.five_hour.length === 1 && sanitizedModels.models.five_hour[0].family === 'claude-sonnet-5-5');
+  ok('sanitize negative/string counts -> 0',
+    sanitizedModels.models.five_hour[0].calls === 0 &&
+    sanitizedModels.models.five_hour[0].input_tokens === 0 &&
+    sanitizedModels.models.five_hour[0].output_tokens === 0 &&
+    sanitizedModels.models.five_hour[0].cache_read_tokens === 0);
+  ok('sanitize caps model list at 40', sanitizedModels.models.seven_day.length === 40);
+
+  const msTimes = core.sanitize({
+    schema: 1,
+    published_at: NOW,
+    claude: { saved_at: NOW * 1000, five_hour: { used_percentage: 10, resets_at: 1e11 + 1 } },
+    models: { saved_at: 2e11 },
+  });
+  ok('sanitize ms saved_at -> null', msTimes.claude.saved_at === null);
+  ok('sanitize ms resets_at -> null', msTimes.claude.five_hour.resets_at === null);
+  ok('sanitize ms models.saved_at -> null', msTimes.models.saved_at === null);
+
+  // A.2 isPlausibleToken
+  ok('isPlausibleToken accepts github_pat_ + 40 word chars', core.isPlausibleToken(VALID_PAT) === true);
+  ok('isPlausibleToken accepts 255 chars', core.isPlausibleToken('a'.repeat(255)) === true);
+  ok('isPlausibleToken rejects short', core.isPlausibleToken('a'.repeat(19)) === false);
+  ok('isPlausibleToken rejects 256 chars', core.isPlausibleToken('a'.repeat(256)) === false);
+  ok('isPlausibleToken rejects spaces', core.isPlausibleToken('github_pat_ ' + 'a'.repeat(30)) === false);
+  ok('isPlausibleToken rejects CRLF inside', core.isPlausibleToken('github_pat_' + 'a'.repeat(20) + '\r\n' + 'a'.repeat(20)) === false);
+  ok('isPlausibleToken rejects non-strings',
+    core.isPlausibleToken(null) === false &&
+    core.isPlausibleToken(undefined) === false &&
+    core.isPlausibleToken(12345) === false &&
+    core.isPlausibleToken({}) === false);
+
+  // A.3 setToken, clearToken, getCache, throwing storage
+  const storage = makeStorage();
+  globalThis.localStorage = storage;
+  storage.setItem(core.KEY_CACHE, JSON.stringify(core.sample(NOW)));
+  ok('setToken trims and returns true', core.setToken('  ' + VALID_PAT + '\n ') === true);
+  ok('setToken stores trimmed token', core.getToken() === VALID_PAT);
+  ok('setToken clears cache', storage.getItem(core.KEY_CACHE) === null);
+
+  storage.setItem(core.KEY_CACHE, JSON.stringify(core.sample(NOW)));
+  ok('setToken refuses bad input', core.setToken('bad') === false);
+  ok('setToken bad input leaves stored token unchanged', core.getToken() === VALID_PAT);
+
+  core.clearToken();
+  ok('clearToken removes both keys', storage.getItem(core.KEY_TOKEN) === null && storage.getItem(core.KEY_CACHE) === null);
+
+  storage.setItem(core.KEY_CACHE, 'not json');
+  ok('getCache returns null for junk', core.getCache() === null);
+  storage.setItem(core.KEY_CACHE, JSON.stringify({ schema: 2, published_at: NOW }));
+  ok('getCache returns null for wrong schema', core.getCache() === null);
+  storage.setItem(core.KEY_CACHE, JSON.stringify({
+    schema: 1,
+    published_at: NOW,
+    token: 'leaked',
+    claude: { saved_at: NOW, extraKey: 'bad', five_hour: { used_percentage: 12, resets_at: NOW + 100, cost_usd: 9 } },
+  }));
+  const cachedSanitized = core.getCache();
+  const cachedStr = JSON.stringify(cachedSanitized);
+  ok('getCache sanitizes tampered cache', cachedSanitized !== null && !cachedStr.includes('leaked') && !cachedStr.includes('extraKey') && !cachedStr.includes('cost_usd'));
+
+  globalThis.localStorage = makeThrowingStorage();
+  let threw = false;
+  let gt, st, gc;
+  try {
+    gt = core.getToken();
+    st = core.setToken(VALID_PAT);
+    core.clearToken();
+    gc = core.getCache();
+  } catch {
+    threw = true;
+  }
+  ok('throwing storage never throws', !threw);
+  ok('throwing storage getToken -> null', gt === null);
+  ok('throwing storage setToken -> false', st === false);
+  ok('throwing storage getCache -> null', gc === null);
+
+  // A.4 refresh
+  globalThis.localStorage = storage;
+  storage.clear();
+  const spy = spyConsole();
+  try {
+    let fetchCalls = 0;
+    globalThis.fetch = async () => { fetchCalls++; return { ok: true, status: 200, text: async () => '{}' }; };
+    const noTokRes = await core.refresh();
+    ok('refresh without token -> no-token', noTokRes.ok === false && noTokRes.code === 'no-token');
+    ok('refresh without token never calls fetch', fetchCalls === 0);
+
+    core.setToken(VALID_PAT);
+    let capturedUrl = null;
+    let capturedOpts = null;
+    fetchCalls = 0;
+    globalThis.fetch = async (url, opts) => {
+      fetchCalls++;
+      capturedUrl = url;
+      capturedOpts = opts;
+      return {
+        ok: true,
+        status: 200,
+        text: async () => JSON.stringify({ ...core.sample(NOW), token: VALID_PAT, cost_usd: 55 }),
+      };
+    };
+    const okRes = await core.refresh();
+    ok('refresh with token calls fetch once', fetchCalls === 1);
+    const parsedUrl = new URL(capturedUrl);
+    ok('refresh calls URL_USAGE on api.github.com https',
+      capturedUrl === core.URL_USAGE && parsedUrl.protocol === 'https:' && parsedUrl.hostname === 'api.github.com');
+    ok('refresh sends Authorization Bearer header',
+      capturedOpts && capturedOpts.headers && capturedOpts.headers.Authorization === 'Bearer ' + VALID_PAT);
+    ok('refresh sets security fetch options',
+      capturedOpts.cache === 'no-store' &&
+      capturedOpts.credentials === 'omit' &&
+      capturedOpts.redirect === 'error' &&
+      capturedOpts.referrerPolicy === 'no-referrer');
+    ok('refresh does not put token in URL', !capturedUrl.includes(VALID_PAT));
+    ok('refresh 200 returns ok', okRes.ok === true && okRes.payload && okRes.payload.schema === 1);
+    const rawCached = storage.getItem(core.KEY_CACHE);
+    ok('refresh 200 writes sanitized cache without token',
+      rawCached !== null && !rawCached.includes(VALID_PAT) && !rawCached.includes('cost_usd'));
+
+    const sentinelCache = JSON.stringify(core.sample(NOW - 5));
+    const failureCases = [
+      ['401 -> auth', 'auth', async () => ({ ok: false, status: 401, text: async () => '' })],
+      ['403 -> denied', 'denied', async () => ({ ok: false, status: 403, text: async () => '' })],
+      ['429 -> denied', 'denied', async () => ({ ok: false, status: 429, text: async () => '' })],
+      ['404 -> missing', 'missing', async () => ({ ok: false, status: 404, text: async () => '' })],
+      ['500 -> http', 'http', async () => ({ ok: false, status: 500, text: async () => '' })],
+      ['reject -> offline', 'offline', async () => { throw new Error('network error'); }],
+      ['non-JSON -> format', 'format', async () => ({ ok: true, status: 200, text: async () => '<html>bad</html>' })],
+      ['wrong schema -> format', 'format', async () => ({ ok: true, status: 200, text: async () => JSON.stringify({ schema: 2, published_at: NOW }) })],
+      ['>200000 chars -> format', 'format', async () => ({ ok: true, status: 200, text: async () => JSON.stringify(core.sample(NOW)) + ' '.repeat(200005) })],
+    ];
+    for (const [label, expectedCode, fn] of failureCases) {
+      storage.setItem(core.KEY_CACHE, sentinelCache);
+      globalThis.fetch = fn;
+      const r = await core.refresh();
+      ok(`refresh ${label}`, r.ok === false && r.code === expectedCode, r);
+      ok(`refresh ${label} leaves cache untouched`, storage.getItem(core.KEY_CACHE) === sentinelCache);
+      ok(`refresh ${label} message excludes token`, !(r.message || '').includes(VALID_PAT));
+    }
+
+    // Token removed while fetch pending
+    storage.setItem(core.KEY_CACHE, sentinelCache);
+    globalThis.fetch = async () => {
+      storage.removeItem(core.KEY_TOKEN);
+      return { ok: true, status: 200, text: async () => JSON.stringify(core.sample(NOW)) };
+    };
+    const removedRes = await core.refresh();
+    ok('refresh token removed mid-flight -> changed', removedRes.ok === false && removedRes.code === 'changed');
+    ok('refresh token removed mid-flight writes no cache', storage.getItem(core.KEY_CACHE) === sentinelCache);
+
+    // Token replaced while fetch pending
+    core.setToken(VALID_PAT);
+    storage.setItem(core.KEY_CACHE, sentinelCache);
+    globalThis.fetch = async () => {
+      storage.setItem(core.KEY_TOKEN, OTHER_PAT);
+      return { ok: true, status: 200, text: async () => JSON.stringify(core.sample(NOW)) };
+    };
+    const replacedRes = await core.refresh();
+    ok('refresh token replaced mid-flight -> changed', replacedRes.ok === false && replacedRes.code === 'changed');
+    ok('refresh token replaced mid-flight writes no cache', storage.getItem(core.KEY_CACHE) === sentinelCache);
+    ok('refresh changed message excludes tokens',
+      !(replacedRes.message || '').includes(VALID_PAT) && !(replacedRes.message || '').includes(OTHER_PAT));
+
+    ok('core refresh never calls console.*', spy.calls.length === 0, spy.calls);
+  } finally {
+    spy.restore();
+  }
+
+  // A.5 Rules
+  ok('duration(0)', core.duration(0) === '<1m');
+  ok('duration(59)', core.duration(59) === '<1m');
+  ok('duration(60)', core.duration(60) === '1m');
+  ok('duration(3700)', core.duration(3700) === '1h 1m');
+  ok('duration(90000)', core.duration(90000) === '1d 1h');
+
+  ok('countdown null -> no data', core.countdown(null, 1000) === 'no data');
+  ok('countdown 0 -> no data', core.countdown(0, 1000) === 'no data');
+  ok('countdown equal -> reset due', core.countdown(1000, 1000) === 'reset due');
+  ok('countdown past -> reset due', core.countdown(900, 1000) === 'reset due');
+  ok('countdown future -> resets ...', core.countdown(1360, 1000) === 'resets 6m');
+
+  ok('tokens(999)', core.tokens(999) === '999');
+  ok('tokens(1000)', core.tokens(1000) === '1.0k');
+  ok('tokens(99949)', core.tokens(99949) === '99.9k');
+  ok('tokens(99950)', core.tokens(99950) === '100k');
+  ok('tokens(999500)', core.tokens(999500) === '1.0M');
+  ok('tokens(99950000)', core.tokens(99950000) === '100M');
+  ok('tokens(999500000)', core.tokens(999500000) === '1.0B');
+
+  ok('usageLevel(69.9)', core.usageLevel(69.9) === 'ok');
+  ok('usageLevel(70)', core.usageLevel(70) === 'caution');
+  ok('usageLevel(89.9)', core.usageLevel(89.9) === 'caution');
+  ok('usageLevel(90)', core.usageLevel(90) === 'critical');
+
+  ok('isStale 1800 -> false', core.isStale(1000, 2800) === false);
+  ok('isStale 1801 -> true', core.isStale(1000, 2801) === true);
+  ok('isStale null -> true', core.isStale(null, 2800) === true);
+
+  // A.6 pace
+  const LEN = 10000;
+  const pace100 = core.pace({ used_percentage: 100, resets_at: NOW + 5000 }, LEN, NOW, NOW);
+  ok('pace limit reached at 100', pace100.text === 'limit reached' && pace100.level === 'critical');
+
+  const paceEarly = core.pace({ used_percentage: 20, resets_at: NOW + 9600 }, LEN, NOW, NOW);
+  ok('pace empty text in first 5%', paceEarly.text === '' && paceEarly.level === 'ok' && paceEarly.elapsed !== null);
+
+  const paceSlow = core.pace({ used_percentage: 20, resets_at: NOW + 5000 }, LEN, NOW, NOW);
+  ok('pace on track when slow', paceSlow.text === 'on track' && paceSlow.level === 'ok');
+
+  const paceFast = core.pace({ used_percentage: 80, resets_at: NOW + 5000 }, LEN, NOW, NOW);
+  ok('pace critical limit in ... when fast', paceFast.level === 'critical' && paceFast.text.startsWith('limit in '));
+
+  const paceCaution = core.pace({ used_percentage: 51, resets_at: NOW + 5000 }, LEN, NOW, NOW);
+  ok('pace caution when slightly early', paceCaution.level === 'caution' && paceCaution.text.startsWith('limit in '));
+
+  const pacePassed = core.pace({ used_percentage: 50, resets_at: NOW }, LEN, NOW, NOW);
+  ok('pace no text when reset passed', pacePassed.text === '' && pacePassed.elapsed === null);
+
+  const paceNoReset = core.pace({ used_percentage: 50, resets_at: null }, LEN, NOW, NOW);
+  ok('pace no text when no reset time', paceNoReset.text === '' && paceNoReset.elapsed === null);
+
+  // A.7 meters
+  const sampleMeters = core.meters(core.sample(NOW), NOW);
+  ok('meters returns 6 entries in order',
+    JSON.stringify(sampleMeters.map((m) => m.id)) === JSON.stringify(['claude5', 'claude7', 'gemini5', 'gemini7', 'other5', 'other7']));
+
+  const edgeMeters = core.meters({
+    schema: 1,
+    published_at: NOW,
+    claude: { saved_at: NOW, five_hour: { used_percentage: 140, resets_at: NOW + 1000 }, seven_day: { used_percentage: 50, resets_at: NOW - 1 } },
+    agy: { saved_at: NOW, gemini_5h: { used_percentage: -5, resets_at: NOW + 1000 }, gemini_7d: null, other_5h: { used_percentage: 20, resets_at: NOW }, other_7d: null },
+  }, NOW);
+  ok('meters clamps 140->100', edgeMeters[0].percent === 100);
+  ok('meters reset passed -> null', edgeMeters[1].percent === null && edgeMeters[4].percent === null);
+  ok('meters clamps -5->0', edgeMeters[2].percent === 0);
+  ok('meters missing window -> null', edgeMeters[3].percent === null && edgeMeters[5].percent === null);
+
+  const nullMeters = core.meters(null, NOW);
+  ok('meters(null, now) works', nullMeters.length === 6 && nullMeters.every((m) => m.percent === null));
+
+  // A.8 modelName, modelInfo, modelGroups, theme.css
+  ok('modelName claude-sonnet-5-5', core.modelName('claude-sonnet-5-5') === 'Claude Sonnet 5.5');
+  ok('modelName gemini-3.8-flash', core.modelName('gemini-3.8-flash') === 'Gemini 3.8 Flash');
+  ok('modelName gpt-oss-120b', core.modelName('gpt-oss-120b') === 'GPT OSS 120b');
+
+  const expectedInfos = [
+    ['claude-opus-5-5', 'claude-opus'],
+    ['claude-sonnet-5-5', 'claude-sonnet'],
+    ['claude-haiku-5-5', 'claude-haiku'],
+    ['claude-fable-1', 'claude-fable'],
+    ['gemini-4-neon', 'gemini-neon'],
+    ['gemini-4-carbon', 'gemini-carbon'],
+    ['gemini-4-hydrogen', 'gemini-hydrogen'],
+    ['gemini-4-argon', 'gemini-argon'],
+    ['gemini-3.8-flash', 'gemini-flash'],
+    ['gemini-pro-orchestrator-neon', 'gemini-orchestrator'],
+    ['gpt-oss-120b', 'gpt-base'],
+    ['claude-unknown-1', 'claude-base'],
+    ['gemini-unknown-1', 'gemini-base'],
+  ];
+  const themeCss = fs.readFileSync(path.join(ROOT, 'theme.css'), 'utf8');
+  for (const [family, expectedKey] of expectedInfos) {
+    const info = core.modelInfo(family);
+    ok(`modelInfo(${family}) -> ${expectedKey}`, info.key === expectedKey, info);
+    const ruleRe = new RegExp('\\.m-' + info.key.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '\\b');
+    ok(`theme.css has .m-${info.key}`, ruleRe.test(themeCss));
+  }
+
+  ok('modelGroups null -> []', core.modelGroups(null, 'seven_day').length === 0);
+  ok('modelGroups empty -> []', core.modelGroups({ schema: 1, published_at: NOW, models: { saved_at: NOW, five_hour: [], seven_day: [] } }, 'seven_day').length === 0);
+
+  const groups = core.modelGroups(core.sample(NOW), 'seven_day');
+  ok('modelGroups order Claude, Gemini, GPT',
+    JSON.stringify(groups.map((g) => g.maker)) === JSON.stringify(['claude', 'gemini', 'gpt']));
+  ok('modelGroups rows sorted by tokens desc', groups.every((g) => g.rows.every((r, i) => i === 0 || g.rows[i - 1].total >= r.total)));
+  const groupShareSum = groups.reduce((s, g) => s + g.share, 0);
+  const rowShareSum = groups.reduce((s, g) => s + g.rows.reduce((rs, r) => rs + r.share, 0), 0);
+  ok('modelGroups shares sum to 1', Math.abs(groupShareSum - 1) < 1e-9 && Math.abs(rowShareSum - 1) < 1e-9);
+}
+
+async function runWidget(options) {
+  const src = fs.readFileSync(path.join(ROOT, 'widget/AIWatchWidget.js'), 'utf8');
+  const keychainMap = options.keychain || new Map();
+  const filesMap = options.files || new Map();
+  const requests = [];
+  const addedTexts = [];
+  const drawnTexts = [];
+  const consoleCalls = [];
+  let setWidgetCalls = 0;
+  let completeCalls = 0;
+  let setWidgetResult = null;
+
+  class Point { constructor(x, y) { this.x = x; this.y = y; } }
+  class Size { constructor(w, h) { this.width = w; this.height = h; } }
+  class Rect { constructor(x, y, w, h) { this.x = x; this.y = y; this.width = w; this.height = h; } }
+  class Color {
+    constructor(hex, alpha = 1) { this.hex = hex; this.alpha = alpha; }
+    static white() { return new Color('#FFFFFF'); }
+  }
+  class Path {
+    constructor() { this.lines = []; }
+    addLines(dots) { this.lines.push(dots); }
+  }
+  class LinearGradient {
+    constructor() { this.colors = []; this.locations = []; this.startPoint = null; this.endPoint = null; }
+  }
+  class DateFormatter {
+    constructor() { this.dateFormat = ''; }
+    string(d) { return d.toISOString().slice(11, 16); }
+  }
+  const Font = {
+    semiboldRoundedSystemFont: (n) => ({ style: 'semiboldRounded', size: n }),
+    mediumSystemFont: (n) => ({ style: 'medium', size: n }),
+    semiboldSystemFont: (n) => ({ style: 'semibold', size: n }),
+    systemFont: (n) => ({ style: 'regular', size: n }),
+  };
+  class DrawContext {
+    constructor() { this.size = null; this.opaque = false; this.respectScreenScale = false; }
+    setLineWidth() {}
+    setStrokeColor() {}
+    strokeEllipse() {}
+    addPath() {}
+    strokePath() {}
+    setFillColor() {}
+    fillEllipse() {}
+    setTextAlignedCenter() {}
+    setTextColor() {}
+    setFont() {}
+    drawTextInRect(str) { drawnTexts.push(String(str)); }
+    getImage() { return { image: true }; }
+  }
+  function makeText(val) {
+    addedTexts.push(String(val));
+    return { font: null, textColor: null, lineLimit: 0, minimumScaleFactor: 1, centerAlignText() {} };
+  }
+  function makeImage() {
+    return { imageSize: null, centerAlignImage() {} };
+  }
+  function makeStack() {
+    return {
+      size: null,
+      layoutVertically() {},
+      centerAlignContent() {},
+      addSpacer() {},
+      addStack() { return makeStack(); },
+      addImage() { return makeImage(); },
+      addText(val) { return makeText(val); },
+    };
+  }
+  class ListWidget {
+    constructor() { this.refreshAfterDate = null; this.addAccessoryWidgetBackground = false; this.backgroundGradient = null; }
+    setPadding() {}
+    addText(val) { return makeText(val); }
+    addSpacer() {}
+    addStack() { return makeStack(); }
+    addImage() { return makeImage(); }
+    async presentSmall() {}
+    async presentMedium() {}
+    async presentAccessoryRectangular() {}
+  }
+  class Request {
+    constructor(url) {
+      this.url = url;
+      this.headers = {};
+      this.timeoutInterval = 0;
+      this.onRedirect = null;
+      this.response = { statusCode: 200 };
+      requests.push(this);
+    }
+    async loadString() {
+      if (options.onRequest) return await options.onRequest(this);
+      return '';
+    }
+  }
+  class Alert {
+    constructor() {
+      this.title = '';
+      this.message = '';
+      this.actions = [];
+      this._fieldValue = '';
+    }
+    addSecureTextField() {}
+    addAction(label) { this.actions.push(label); }
+    addCancelAction(label) { this.actions.push(label); }
+    addDestructiveAction(label) { this.actions.push(label); }
+    textFieldValue() { return this._fieldValue; }
+    async presentAlert() { return options.onPresentAlert ? await options.onPresentAlert(this) : 0; }
+    async presentSheet() { return options.onPresentSheet ? await options.onPresentSheet(this) : -1; }
+  }
+  const Keychain = {
+    contains: (k) => keychainMap.has(k),
+    get: (k) => keychainMap.get(k),
+    set: (k, v) => { keychainMap.set(k, String(v)); },
+    remove: (k) => { keychainMap.delete(k); },
+  };
+  const FileManager = {
+    local: () => ({
+      documentsDirectory: () => '/docs',
+      joinPath: (a, b) => `${a}/${b}`,
+      fileExists: (p) => filesMap.has(p),
+      readString: (p) => filesMap.get(p),
+      writeString: (p, s) => { filesMap.set(p, String(s)); },
+      remove: (p) => { filesMap.delete(p); },
+    }),
+  };
+  const Script = {
+    setWidget(w) { setWidgetCalls++; setWidgetResult = w; },
+    complete() { completeCalls++; },
+  };
+  const spyCon = {};
+  for (const m of ['log', 'warn', 'error', 'info', 'debug']) {
+    spyCon[m] = (...a) => { consoleCalls.push([m, ...a]); };
+  }
+
+  const sandbox = {
+    Keychain,
+    FileManager,
+    Request,
+    ListWidget,
+    DrawContext,
+    Path,
+    Point,
+    Size,
+    Rect,
+    Color,
+    Font,
+    LinearGradient,
+    DateFormatter,
+    Alert,
+    Script,
+    config: { runsInApp: !!options.runsInApp, widgetFamily: options.widgetFamily },
+    args: { widgetParameter: options.widgetParameter || '' },
+    console: spyCon,
+  };
+
+  await vm.runInNewContext('(async () => {\n' + src + '\n})()', sandbox, { filename: 'widget/AIWatchWidget.js' });
+  return { keychainMap, filesMap, requests, addedTexts, drawnTexts, consoleCalls, setWidgetCalls, completeCalls, setWidgetResult };
+}
+
+async function testWidget() {
+  const NOW = Math.floor(Date.now() / 1000);
+  const VALID_PAT = 'github_pat_' + 'A1b2_'.repeat(8);
+  const CACHE_PATH = '/docs/aiwatch-cache.json';
+  const sampleBody = (extra = {}) => JSON.stringify({
+    schema: 1,
+    published_at: NOW - 60,
+    claude: { saved_at: NOW - 60, five_hour: { used_percentage: 42, resets_at: NOW + 3600 }, seven_day: { used_percentage: 75, resets_at: NOW + 86400 } },
+    agy: { saved_at: NOW - 60, gemini_5h: { used_percentage: 91, resets_at: NOW + 3600 }, gemini_7d: { used_percentage: 20, resets_at: NOW + 86400 }, other_5h: { used_percentage: 10, resets_at: NOW + 3600 } },
+    models: { saved_at: NOW - 60, five_hour: [] },
+    ...extra,
+  });
+
+  // Families
+  const families = ['small', 'medium', 'large', 'accessoryCircular', 'accessoryRectangular', 'accessoryInline'];
+  for (const fam of families) {
+    let err = null;
+    let res = null;
+    try {
+      res = await runWidget({
+        widgetFamily: fam,
+        widgetParameter: fam === 'accessoryCircular' ? 'gemini' : '',
+        keychain: new Map([['aiwatch.token', VALID_PAT]]),
+        onRequest: async (req) => { req.response = { statusCode: 200 }; return sampleBody(); },
+      });
+    } catch (e) {
+      err = e;
+    }
+    ok(`widget family ${fam} runs without error`, err === null, err);
+    ok(`widget family ${fam} calls setWidget & complete`, res && res.setWidgetCalls === 1 && res.completeCalls === 1);
+  }
+
+  // No token
+  const noTok = await runWidget({ widgetFamily: 'small' });
+  ok('widget no token makes no request', noTok.requests.length === 0);
+  ok('widget no token asks to open Scriptable', noTok.addedTexts.some((t) => /open scriptable/i.test(t)), noTok.addedTexts);
+
+  // With token: URL, redirect, cache sanitization, no token in text/console
+  const withTok = await runWidget({
+    widgetFamily: 'medium',
+    keychain: new Map([['aiwatch.token', VALID_PAT]]),
+    onRequest: async (req) => {
+      req.response = { statusCode: 200 };
+      return sampleBody({ token: VALID_PAT, cost_usd: 99, session: 's', prompt: 'p' });
+    },
+  });
+  ok('widget with token makes one request', withTok.requests.length === 1);
+  const reqUrl = new URL(withTok.requests[0].url);
+  ok('widget requests api.github.com https', reqUrl.protocol === 'https:' && reqUrl.hostname === 'api.github.com');
+  ok('widget onRedirect() returns null', typeof withTok.requests[0].onRedirect === 'function' && withTok.requests[0].onRedirect() === null);
+  const wCacheStr = withTok.filesMap.get(CACHE_PATH);
+  const wCacheObj = wCacheStr ? JSON.parse(wCacheStr) : null;
+  const hasOnlyKeys = (o, allowed) => o && typeof o === 'object' && Object.keys(o).every((k) => allowed.includes(k));
+  ok('widget cache excludes token & extra keys',
+    typeof wCacheStr === 'string' &&
+    !wCacheStr.includes(VALID_PAT) &&
+    hasOnlyKeys(wCacheObj, ['schema', 'claude', 'agy']) &&
+    hasOnlyKeys(wCacheObj.claude, ['saved_at', 'five_hour', 'seven_day']) &&
+    hasOnlyKeys(wCacheObj.agy, ['saved_at', 'gemini_5h', 'gemini_7d']));
+  ok('widget text excludes token',
+    !withTok.addedTexts.some((t) => t.includes(VALID_PAT)) && !withTok.drawnTexts.some((t) => t.includes(VALID_PAT)));
+  ok('widget console never receives token', !JSON.stringify(withTok.consoleCalls).includes(VALID_PAT));
+
+  // 401 shows Token rejected
+  const auth401 = await runWidget({
+    widgetFamily: 'small',
+    keychain: new Map([['aiwatch.token', VALID_PAT]]),
+    onRequest: async (req) => { req.response = { statusCode: 401 }; return ''; },
+  });
+  ok('widget 401 shows Token rejected', auth401.addedTexts.some((t) => t.includes('Token rejected')), auth401.addedTexts);
+
+  // Thrown request shows saved numbers
+  const savedCache = JSON.stringify({
+    schema: 1,
+    claude: { saved_at: NOW - 60, five_hour: { used_percentage: 42, resets_at: NOW + 3600 }, seven_day: { used_percentage: 15, resets_at: NOW + 86400 } },
+    agy: { saved_at: NOW - 60, gemini_5h: { used_percentage: 33, resets_at: NOW + 3600 }, gemini_7d: { used_percentage: 10, resets_at: NOW + 86400 } },
+  });
+  const thrownMed = await runWidget({
+    widgetFamily: 'medium',
+    keychain: new Map([['aiwatch.token', VALID_PAT]]),
+    files: new Map([[CACHE_PATH, savedCache]]),
+    onRequest: async () => { throw new Error('offline'); },
+  });
+  ok('widget thrown request draws saved numbers (medium)', thrownMed.drawnTexts.includes('42') && thrownMed.drawnTexts.includes('33'), thrownMed.drawnTexts);
+  const thrownRect = await runWidget({
+    widgetFamily: 'accessoryRectangular',
+    keychain: new Map([['aiwatch.token', VALID_PAT]]),
+    files: new Map([[CACHE_PATH, savedCache]]),
+    onRequest: async () => { throw new Error('offline'); },
+  });
+  ok('widget thrown request shows saved numbers (accessoryRectangular)',
+    thrownRect.addedTexts.some((t) => t.includes('42%')) && thrownRect.addedTexts.some((t) => t.includes('33%')),
+    thrownRect.addedTexts);
+
+  // In app (runsInApp)
+  const saveGood = await runWidget({
+    runsInApp: true,
+    files: new Map([[CACHE_PATH, savedCache]]),
+    onPresentAlert: async (a) => {
+      if (a.title === 'GitHub token') a._fieldValue = '  ' + VALID_PAT + '  ';
+      return 0;
+    },
+    onPresentSheet: async () => -1,
+  });
+  ok('widget runsInApp plausible token stored', saveGood.keychainMap.get('aiwatch.token') === VALID_PAT);
+  ok('widget runsInApp plausible token clears cache', !saveGood.filesMap.has(CACHE_PATH));
+
+  let badAlertShown = false;
+  const saveBad = await runWidget({
+    runsInApp: true,
+    files: new Map([[CACHE_PATH, savedCache]]),
+    onPresentAlert: async (a) => {
+      if (a.title === 'GitHub token') { a._fieldValue = 'too_short'; return 0; }
+      badAlertShown = true;
+      return 0;
+    },
+  });
+  ok('widget runsInApp implausible token not stored', !saveBad.keychainMap.has('aiwatch.token') && badAlertShown);
+
+  const removeTok = await runWidget({
+    runsInApp: true,
+    keychain: new Map([['aiwatch.token', VALID_PAT]]),
+    files: new Map([[CACHE_PATH, savedCache]]),
+    onPresentSheet: async (a) => a.actions.indexOf('Remove token'),
+  });
+  ok('widget runsInApp Remove token removes key and cache',
+    !removeTok.keychainMap.has('aiwatch.token') && !removeTok.filesMap.has(CACHE_PATH));
+}
+
+function getTrackedFiles() {
+  try {
+    const out = execFileSync('git', ['ls-files', '-z'], { cwd: ROOT, encoding: 'utf8' });
+    return out.split('\0').filter(Boolean);
+  } catch {
+    const out = [];
+    const walk = (dir) => {
+      for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+        if (entry.name === '.git' || entry.name === 'node_modules') continue;
+        const full = path.join(dir, entry.name);
+        if (entry.isDirectory()) walk(full);
+        else out.push(path.relative(ROOT, full));
+      }
+    };
+    walk(ROOT);
+    return out;
+  }
+}
+
+async function testNotStarted() {
+  const core = require(path.join(ROOT, 'core.js'));
+  const p = core.sanitize({ schema: 1, published_at: 1700000000, agy: { saved_at: 1700000000, other_5h: { used_percentage: 0, resets_at: 0 } } });
+  const m = core.meters(p, 1700000000).find((x) => x.id === 'other5');
+  ok('meters: a window that has not begun says so', m.percent === 0 && m.countdown === 'not started', m);
+}
+
+async function testBadJson() {
+  const src = fs.readFileSync(path.join(ROOT, 'widget', 'AIWatchWidget.js'), 'utf8');
+  ok('widget: unreadable 200 response is not reported as offline', /try \{ data = sanitize\(JSON\.parse\(text\)\); \} catch/.test(src));
+}
+
+function testStatic() {
+  // index.html
+  const html = fs.readFileSync(path.join(ROOT, 'index.html'), 'utf8');
+  const cspTag = html.match(/<meta\b[^>]*http-equiv=["']Content-Security-Policy["'][^>]*>/i);
+  const cspContent = cspTag ? (cspTag[0].match(/content="([^"]*)"/i) || [])[1] || '' : '';
+  ok("index.html CSP contains default-src 'none'", cspContent.includes("default-src 'none'"));
+  ok("index.html CSP contains connect-src 'self' https://api.github.com", cspContent.includes("connect-src 'self' https://api.github.com"));
+  ok('index.html CSP has no unsafe-', !cspContent.includes('unsafe-'));
+  const scriptMatches = [...html.matchAll(/<script\b[^>]*>([\s\S]*?)<\/script>/gi)];
+  const scriptOpenCount = (html.match(/<script\b/gi) || []).length;
+  ok('index.html has no inline <script> body',
+    scriptMatches.length === scriptOpenCount && scriptMatches.every((m) => m[1].trim() === ''));
+  ok('index.html has no style= attribute', !/\sstyle\s*=/i.test(html));
+
+  // app.js
+  const appJs = fs.readFileSync(path.join(ROOT, 'app.js'), 'utf8');
+  for (const forbidden of ['innerHTML', 'outerHTML', 'insertAdjacentHTML', 'eval(', 'localStorage', 'console.', "setAttribute('style'", 'setAttribute("style"']) {
+    ok(`app.js has no ${forbidden}`, !appJs.includes(forbidden));
+  }
+
+  // sw.js FILES & VERSION
+  const swSrc = fs.readFileSync(path.join(ROOT, 'sw.js'), 'utf8');
+  const filesBlock = swSrc.match(/const FILES = \[([\s\S]*?)\];/);
+  const filesList = filesBlock ? filesBlock[1].match(/'([^']+)'/g).map((s) => s.slice(1, -1)) : [];
+  ok('sw.js FILES non-empty', filesList.length > 0);
+  for (const f of filesList) {
+    ok(`sw.js FILE exists: ${f}`, fs.existsSync(path.join(ROOT, f)));
+  }
+  const swVersion = (swSrc.match(/const VERSION = '([^']*)';/) || [])[1];
+  const expectedVersion = require(path.join(ROOT, 'test/stamp.js')).version();
+  ok('sw.js VERSION equals stamp.version()', swVersion === expectedVersion, `${swVersion} !== ${expectedVersion}`);
+
+  // No tracked file contains real GitHub token
+  const patRe = /github_pat_[A-Za-z0-9_]{50,}/;
+  const ghRe = /gh[pousr]_[A-Za-z0-9]{30,}/;
+  const tracked = getTrackedFiles();
+  ok('tracked files list non-empty', tracked.length > 0);
+  for (const rel of tracked) {
+    const content = fs.readFileSync(path.join(ROOT, rel), 'utf8');
+    ok(`no token literal in ${rel}`, !patRe.test(content) && !ghRe.test(content));
+  }
+}
+
+async function testServiceWorker() {
+  const swSrc = fs.readFileSync(path.join(ROOT, 'sw.js'), 'utf8');
+  const listeners = {};
+  const BASE = 'https://example.com/ai-watch/';
+
+  class MockRequest {
+    constructor(url, init = {}) {
+      this.url = new URL(url, BASE).href;
+      this.method = (init.method || 'GET').toUpperCase();
+    }
+  }
+  const mockCache = { addAll: async () => {}, match: async () => undefined };
+  const mockSelf = {
+    location: { href: BASE },
+    addEventListener(type, fn) { listeners[type] = fn; },
+    skipWaiting: async () => {},
+    clients: { claim: async () => {} },
+  };
+  const mockCaches = {
+    open: async () => mockCache,
+    keys: async () => [],
+    delete: async () => true,
+  };
+
+  vm.runInNewContext(swSrc, {
+    self: mockSelf,
+    caches: mockCaches,
+    Request: MockRequest,
+    URL,
+    Set,
+    Promise,
+    fetch: async () => ({ ok: true, status: 200 }),
+  }, { filename: 'sw.js' });
+
+  ok('sw.js registers fetch handler', typeof listeners.fetch === 'function');
+
+  async function dispatch(url, method = 'GET') {
+    let called = false;
+    let promise = null;
+    listeners.fetch({
+      request: new MockRequest(url, { method }),
+      respondWith(p) { called = true; promise = p; },
+    });
+    if (promise) await promise;
+    return called;
+  }
+
+  ok('sw ignores api.github.com', (await dispatch('https://api.github.com/repos/jnpechardo-stack/ai-watch-data/contents/usage.json')) === false);
+  ok('sw ignores POST', (await dispatch('theme.css', 'POST')) === false);
+  ok('sw ignores unlisted same-origin path', (await dispatch('unlisted-file.json')) === false);
+  ok('sw caches theme.css', (await dispatch('theme.css')) === true);
+  ok('sw caches ./?demo=1', (await dispatch('./?demo=1')) === true);
+}
+
+async function main() {
+  await testCore();
+  await testWidget();
+  await testBadJson();
+  await testNotStarted();
+  testStatic();
+  await testServiceWorker();
+}
+
+main().then(() => {
+  origConsole.log(`${passed} passed, ${failed} failed`);
+  if (failed > 0) process.exit(1);
+}, (err) => {
+  origConsole.error('Test runner error:', err);
+  process.exit(1);
+});

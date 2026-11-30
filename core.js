@@ -121,7 +121,7 @@
       const passed = !!(window_ && window_.resets_at && window_.resets_at <= now);
       const percent = window_ && !passed ? Math.min(Math.max(window_.used_percentage, 0), 100) : null;
       return { id, provider, title, span, percent, level: percent === null ? 'ok' : usageLevel(percent),
-        countdown: countdown(window_ && window_.resets_at, now), pace: pace(window_, length, asOf, now), stale: isStale(asOf, now), asOf };
+        countdown: window_ && !window_.resets_at && window_.used_percentage === 0 ? 'not started' : countdown(window_ && window_.resets_at, now), pace: pace(window_, length, asOf, now), stale: isStale(asOf, now), asOf };
     };
     const c = (p && p.claude) || {}, a = (p && p.agy) || {};
     return [
