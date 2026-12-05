@@ -1,5 +1,5 @@
 // Offline cache for the app files only. After changing any app file run: node test/stamp.js
-const VERSION = 'aiwatch-479e52a310';
+const VERSION = 'aiwatch-d0e548406d';
 const FILES = [
   './', 'index.html', 'theme.css', 'core.js', 'app.js', 'lattice.svg', 'manifest.webmanifest', 'widget/AIWatchWidget.js',
   'icons/icon-180.png', 'icons/icon-192.png', 'icons/icon-512.png', 'icons/icon-maskable-512.png',
