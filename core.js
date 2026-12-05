@@ -3,8 +3,9 @@
 // No DOM here. Usage numbers come from a PRIVATE repo; this file is the only code that touches the token.
 (() => {
   const URL_USAGE = 'https://api.github.com/repos/jnpechardo-stack/ai-watch-data/contents/usage.json';
-  const KEY_TOKEN = 'aiwatch.token', KEY_CACHE = 'aiwatch.cache';
-  const STALE_AFTER = 30 * 60, FIVE_H = 5 * 3600, SEVEN_D = 7 * 86400, MAX_BYTES = 200000;
+  const URL_AGENTS = 'https://api.github.com/repos/jnpechardo-stack/ai-watch-data/contents/agents.json';
+  const KEY_TOKEN = 'aiwatch.token', KEY_CACHE = 'aiwatch.cache', KEY_AGENTS_CACHE = 'aicorner.cache';
+  const STALE_AFTER = 30 * 60, AGENTS_STALE_AFTER = 7 * 60, FIVE_H = 5 * 3600, SEVEN_D = 7 * 86400, MAX_BYTES = 200000;
 
   // ---------- validation: everything downloaded or cached passes through here ----------
   const obj = (v) => (v !== null && typeof v === 'object' && !Array.isArray(v) ? v : null);
@@ -33,6 +34,25 @@
     };
   }
 
+  const MOOD_ORDER = { waiting: 0, working: 1, cheering: 2, sleeping: 3, resting: 4 };
+  const REMOTE_RE = /^https:\/\/claude\.ai\/code\/session_[A-Za-z0-9]{8,64}$/;
+  // Agents with invalid species (outside 0-12), palette (outside 0-5), or non-string name are dropped.
+  function sanitizeAgents(raw) {
+    const o = obj(raw); if (!o || o.schema !== 1 || time(o.published_at) === null || !Array.isArray(o.agents)) return null;
+    const agents = [];
+    for (const item of o.agents.slice(0, 40)) {
+      const a = obj(item); if (!a || typeof a.name !== 'string') continue;
+      if (!Number.isInteger(a.species) || a.species < 0 || a.species > 12) continue;
+      if (!Number.isInteger(a.palette) || a.palette < 0 || a.palette > 5) continue;
+      const mood = typeof a.mood === 'string' && Object.prototype.hasOwnProperty.call(MOOD_ORDER, a.mood) ? a.mood : 'resting';
+      const title = typeof a.title === 'string' ? a.title.slice(0, 80) : '';
+      const folder = typeof a.folder === 'string' ? a.folder.slice(0, 40) : '';
+      const remote = typeof a.remote === 'string' && REMOTE_RE.test(a.remote) ? a.remote : null;
+      agents.push({ name: a.name.slice(0, 24), species: a.species, palette: a.palette, mood, title, folder, remote, background: a.background === true });
+    }
+    return { schema: 1, published_at: o.published_at, agents };
+  }
+
   // ---------- token and cache (this browser only) ----------
   // Only characters GitHub tokens use, so a pasted value can never inject another HTTP header.
   const isPlausibleToken = (s) => typeof s === 'string' && /^[A-Za-z0-9_]{20,255}$/.test(s);
@@ -44,39 +64,57 @@
     const t = String(raw).trim();
     if (!isPlausibleToken(t)) return false;
     remove(KEY_CACHE);
+    remove(KEY_AGENTS_CACHE);
     return write(KEY_TOKEN, t);
   }
-  const clearToken = () => { remove(KEY_TOKEN); remove(KEY_CACHE); };
+  const clearToken = () => { remove(KEY_TOKEN); remove(KEY_CACHE); remove(KEY_AGENTS_CACHE); };
   function getCache() { try { return sanitize(JSON.parse(read(KEY_CACHE))); } catch { return null; } }
+  function getAgentsCache() { try { return sanitizeAgents(JSON.parse(read(KEY_AGENTS_CACHE))); } catch { return null; } }
 
   // ---------- download ----------
   const fail = (code, message) => ({ ok: false, code, message });
-  async function refresh() {
+  async function fetchFeed(url, parseFn, cacheKey, msg) {
     const token = getToken();
-    if (!token) return fail('no-token', 'Add your GitHub token to see your numbers.');
+    if (!token) return fail('no-token', msg.noToken);
     const abort = new AbortController(), timer = setTimeout(() => abort.abort(), 15000);
     let res, text;
     try {
-      res = await fetch(URL_USAGE, {
+      res = await fetch(url, {
         headers: { Accept: 'application/vnd.github.raw+json', Authorization: 'Bearer ' + token, 'X-GitHub-Api-Version': '2022-11-28' },
         cache: 'no-store', credentials: 'omit', referrerPolicy: 'no-referrer', redirect: 'error', signal: abort.signal,
       });
       text = res.ok ? await res.text() : '';
     } catch {
-      return fail('offline', 'Could not reach GitHub. Showing saved numbers.');
+      return fail('offline', msg.offline);
     } finally { clearTimeout(timer); }
     // The token was removed or replaced while this request was in flight: discard the answer.
     if (getToken() !== token) return fail('changed', '');
-    if (res.status === 401) return fail('auth', 'GitHub rejected the token. It may have expired: replace it in Settings.');
-    if (res.status === 403 || res.status === 429) return fail('denied', 'GitHub refused the request (permission or rate limit). Try again later.');
-    if (res.status === 404) return fail('missing', 'No usage file found. Check the token can read ai-watch-data.');
+    if (res.status === 401) return fail('auth', msg.auth);
+    if (res.status === 403 || res.status === 429) return fail('denied', msg.denied);
+    if (res.status === 404) return fail('missing', msg.missing);
     if (!res.ok) return fail('http', 'GitHub returned error ' + res.status + '.');
     let payload = null;
-    if (text.length <= MAX_BYTES) { try { payload = sanitize(JSON.parse(text)); } catch { /* not JSON */ } }
-    if (!payload) return fail('format', 'The usage file could not be read.');
-    write(KEY_CACHE, JSON.stringify(payload));
+    if (text.length <= MAX_BYTES) { try { payload = parseFn(JSON.parse(text)); } catch { /* not JSON */ } }
+    if (!payload) return fail('format', msg.format);
+    write(cacheKey, JSON.stringify(payload));
     return { ok: true, payload };
   }
+  const refresh = () => fetchFeed(URL_USAGE, sanitize, KEY_CACHE, {
+    noToken: 'Add your GitHub token to see your numbers.',
+    offline: 'Could not reach GitHub. Showing saved numbers.',
+    auth: 'GitHub rejected the token. It may have expired: replace it in Settings.',
+    denied: 'GitHub refused the request (permission or rate limit). Try again later.',
+    missing: 'No usage file found. Check the token can read ai-watch-data.',
+    format: 'The usage file could not be read.',
+  });
+  const refreshAgents = () => fetchFeed(URL_AGENTS, sanitizeAgents, KEY_AGENTS_CACHE, {
+    noToken: 'Add your GitHub token in AI Watch to see your sessions.',
+    offline: 'Could not reach GitHub. Showing last known sessions.',
+    auth: 'GitHub rejected the token. It may have expired: replace it in AI Watch Settings.',
+    denied: 'GitHub refused the request (permission or rate limit). Try again later.',
+    missing: 'No agents file found. Check the token can read ai-watch-data.',
+    format: 'The agents file could not be read.',
+  });
 
   // ---------- display rules (same as the Mac and iPhone apps) ----------
   function duration(seconds) {
@@ -183,7 +221,58 @@
       models: { saved_at: now - 120, five_hour: list.slice(0, 3), seven_day: list } });
   }
 
-  const api = { URL_USAGE, KEY_TOKEN, KEY_CACHE, sanitize, isPlausibleToken, getToken, setToken, clearToken, getCache, refresh,
-    duration, countdown, tokens, isStale, usageLevel, pace, meters, modelName, modelInfo, modelGroups, sample };
+  // ---------- agent corner rules ----------
+  function sortAgents(list) {
+    if (!Array.isArray(list)) return [];
+    return list.map((a, i) => ({ a, i }))
+      .sort((x, y) => {
+        const dx = Object.prototype.hasOwnProperty.call(MOOD_ORDER, x.a.mood) ? MOOD_ORDER[x.a.mood] : 4;
+        const dy = Object.prototype.hasOwnProperty.call(MOOD_ORDER, y.a.mood) ? MOOD_ORDER[y.a.mood] : 4;
+        return dx !== dy ? dx - dy : x.i - y.i;
+      })
+      .map((x) => x.a);
+  }
+  function formatClock12(unixSec) {
+    const d = new Date(unixSec * 1000);
+    const h24 = d.getHours();
+    const h12 = h24 % 12 || 12;
+    const mm = String(d.getMinutes()).padStart(2, '0');
+    return `${h12}:${mm} ${h24 >= 12 ? 'PM' : 'AM'}`;
+  }
+  function agentsUpdated(publishedAt, now) {
+    if (!publishedAt) return { stale: false, text: '' };
+    const age = Math.max(0, Math.floor(now - publishedAt));
+    if (age > AGENTS_STALE_AFTER) {
+      return { stale: true, text: `Mac offline since ${formatClock12(publishedAt)} — showing last known` };
+    }
+    if (age < 60) return { stale: false, text: `Updated ${age} s ago` };
+    return { stale: false, text: `Updated ${Math.floor(age / 60)}m ${age % 60}s ago` };
+  }
+  function sampleAgents(now) {
+    const r = (id) => `https://claude.ai/code/session_${id}`;
+    return sanitizeAgents({
+      schema: 1,
+      published_at: now - 12,
+      agents: [
+        { name: 'Pixel', species: 0, palette: 0, mood: 'waiting', title: 'Approve database migration before running tests', folder: 'payments-api', remote: r('Demo0001a'), background: false },
+        { name: 'Mochi', species: 1, palette: 1, mood: 'working', title: 'Refactor sprite canvas renderer for high-DPI screens', folder: 'ai-watch-web', remote: r('Demo0002b'), background: false },
+        { name: 'Bramble', species: 2, palette: 2, mood: 'cheering', title: 'All 48 integration tests passing on main', folder: 'sync-engine', remote: r('Demo0003c'), background: false },
+        { name: 'Nori', species: 3, palette: 3, mood: 'sleeping', title: 'Waiting for next prompt on docs cleanup', folder: 'handbook', remote: null, background: false },
+        { name: 'Clover', species: 4, palette: 4, mood: 'resting', title: 'Idle shell ready in staging workspace', folder: 'infra-ops', remote: r('Demo0005e'), background: false },
+        { name: 'Sprout', species: 5, palette: 5, mood: 'working', title: 'Indexing repository symbols in background', folder: 'search-core', remote: r('Demo0006f'), background: true },
+        { name: 'Pebble', species: 6, palette: 0, mood: 'waiting', title: 'Choose between OAuth PKCE or device flow', folder: 'auth-kit', remote: r('Demo0007g'), background: false },
+        { name: 'Saffron', species: 7, palette: 1, mood: 'working', title: 'Profiling memory spikes in worker queue', folder: 'job-runner', remote: r('Demo0008h'), background: false },
+        { name: 'Pip', species: 8, palette: 2, mood: 'cheering', title: 'Generated release notes for v2.4.0', folder: 'cli-tools', remote: r('Demo0009i'), background: false },
+        { name: 'Biscuit', species: 9, palette: 3, mood: 'sleeping', title: 'Drafted schema changes for billing ledger', folder: 'billing', remote: r('Demo0010j'), background: false },
+        { name: 'Tofu', species: 10, palette: 4, mood: 'resting', title: 'Checked bundle size after tree-shaking', folder: 'web-client', remote: r('Demo0011k'), background: true },
+        { name: 'Yuzu', species: 11, palette: 5, mood: 'working', title: 'Writing unit tests for webhook signature check', folder: 'webhooks', remote: r('Demo0012l'), background: false },
+        { name: 'Maple', species: 12, palette: 0, mood: 'resting', title: 'Standing by for next feature branch', folder: 'design-sys', remote: r('Demo0013m'), background: false },
+      ],
+    });
+  }
+
+  const api = { URL_USAGE, URL_AGENTS, KEY_TOKEN, KEY_CACHE, KEY_AGENTS_CACHE, sanitize, sanitizeAgents, isPlausibleToken,
+    getToken, setToken, clearToken, getCache, getAgentsCache, refresh, refreshAgents, duration, countdown, tokens, isStale,
+    usageLevel, pace, meters, modelName, modelInfo, modelGroups, sample, sortAgents, agentsUpdated, sampleAgents };
   if (typeof module !== 'undefined' && module.exports) module.exports = api; else window.AW = api;
 })();

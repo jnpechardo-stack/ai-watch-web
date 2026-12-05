@@ -4,7 +4,7 @@
 const fs = require('fs'), path = require('path'), crypto = require('crypto');
 const ROOT = path.join(__dirname, '..'), SW = path.join(ROOT, 'sw.js');
 function version() {
-  const list = fs.readFileSync(SW, 'utf8').match(/const FILES = \[([\s\S]*?)\];/)[1].match(/'[^']+'/g).map((s) => s.slice(1, -1)).filter((f) => f !== './').sort();
+  const list = fs.readFileSync(SW, 'utf8').match(/const FILES = \[([\s\S]*?)\];/)[1].match(/'[^']+'/g).map((s) => s.slice(1, -1)).filter((f) => !f.endsWith('/')).sort();
   const h = crypto.createHash('sha256');
   for (const f of list) h.update(f).update(fs.readFileSync(path.join(ROOT, f)));
   return 'aiwatch-' + h.digest('hex').slice(0, 10);

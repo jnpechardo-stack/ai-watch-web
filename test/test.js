@@ -780,10 +780,26 @@ function testStatic() {
     scriptMatches.length === scriptOpenCount && scriptMatches.every((m) => m[1].trim() === ''));
   ok('index.html has no style= attribute', !/\sstyle\s*=/i.test(html));
 
-  // app.js
+  // app.js & agents/agents.js
   const appJs = fs.readFileSync(path.join(ROOT, 'app.js'), 'utf8');
   for (const forbidden of ['innerHTML', 'outerHTML', 'insertAdjacentHTML', 'eval(', 'localStorage', 'console.', "setAttribute('style'", 'setAttribute("style"']) {
     ok(`app.js has no ${forbidden}`, !appJs.includes(forbidden));
+  }
+  const agentsHtml = fs.readFileSync(path.join(ROOT, 'agents/index.html'), 'utf8');
+  const aCspTag = agentsHtml.match(/<meta\b[^>]*http-equiv=["']Content-Security-Policy["'][^>]*>/i);
+  const aCspContent = aCspTag ? (aCspTag[0].match(/content="([^"]*)"/i) || [])[1] || '' : '';
+  ok("agents/index.html CSP contains default-src 'none'", aCspContent.includes("default-src 'none'"));
+  ok("agents/index.html CSP contains connect-src 'self' https://api.github.com", aCspContent.includes("connect-src 'self' https://api.github.com"));
+  ok('agents/index.html CSP has no unsafe-', !aCspContent.includes('unsafe-'));
+  const aScriptMatches = [...agentsHtml.matchAll(/<script\b[^>]*>([\s\S]*?)<\/script>/gi)];
+  const aScriptOpenCount = (agentsHtml.match(/<script\b/gi) || []).length;
+  ok('agents/index.html has no inline <script> body',
+    aScriptMatches.length === aScriptOpenCount && aScriptMatches.every((m) => m[1].trim() === ''));
+  ok('agents/index.html has no style= attribute', !/\sstyle\s*=/i.test(agentsHtml));
+
+  const agentsJs = fs.readFileSync(path.join(ROOT, 'agents/agents.js'), 'utf8');
+  for (const forbidden of ['innerHTML', 'outerHTML', 'insertAdjacentHTML', 'document.write', 'eval(', 'localStorage', 'console.', "setAttribute('style'", 'setAttribute("style"']) {
+    ok(`agents/agents.js has no ${forbidden}`, !agentsJs.includes(forbidden));
   }
 
   // sw.js FILES & VERSION
@@ -857,14 +873,166 @@ async function testServiceWorker() {
   }
 
   ok('sw ignores api.github.com', (await dispatch('https://api.github.com/repos/jnpechardo-stack/ai-watch-data/contents/usage.json')) === false);
+  ok('sw ignores api.github.com agents.json', (await dispatch('https://api.github.com/repos/jnpechardo-stack/ai-watch-data/contents/agents.json')) === false);
   ok('sw ignores POST', (await dispatch('theme.css', 'POST')) === false);
   ok('sw ignores unlisted same-origin path', (await dispatch('unlisted-file.json')) === false);
   ok('sw caches theme.css', (await dispatch('theme.css')) === true);
   ok('sw caches ./?demo=1', (await dispatch('./?demo=1')) === true);
+  ok('sw caches agents/', (await dispatch('agents/')) === true);
+  ok('sw caches agents/?demo=1', (await dispatch('agents/?demo=1')) === true);
+  ok('sw caches agents/agents.js', (await dispatch('agents/agents.js')) === true);
+}
+
+async function testAgents() {
+  const storage = makeStorage();
+  globalThis.localStorage = storage;
+  globalThis.fetch = async () => { throw new Error('unexpected fetch'); };
+  const core = require(path.join(ROOT, 'core.js'));
+  const NOW = 1700000000;
+  const VALID_PAT = 'github_pat_' + 'A1b2_'.repeat(8);
+  const OTHER_PAT = 'github_pat_' + 'Z9y8_'.repeat(8);
+
+  const validRemote = 'https://claude.ai/code/session_AbCd1234EfGh';
+  const goodFeed = {
+    schema: 1,
+    published_at: NOW - 12,
+    extraTop: 'drop',
+    agents: [
+      { name: 'Pixel', species: 0, palette: 0, mood: 'working', title: 'Build page', folder: 'ai-watch-web', remote: validRemote, background: false, secret: 'nope' },
+    ],
+  };
+  const cleanGood = core.sanitizeAgents(goodFeed);
+  ok('sanitizeAgents accepts good feed',
+    cleanGood !== null &&
+    cleanGood.schema === 1 &&
+    cleanGood.published_at === NOW - 12 &&
+    cleanGood.agents.length === 1 &&
+    cleanGood.agents[0].name === 'Pixel' &&
+    cleanGood.agents[0].remote === validRemote &&
+    !JSON.stringify(cleanGood).includes('extraTop') &&
+    !JSON.stringify(cleanGood).includes('secret'));
+
+  ok('sanitizeAgents rejects bad schema', core.sanitizeAgents({ schema: 2, published_at: NOW, agents: [] }) === null);
+  ok('sanitizeAgents rejects missing published_at', core.sanitizeAgents({ schema: 1, agents: [] }) === null);
+  ok('sanitizeAgents rejects non-array agents (object)', core.sanitizeAgents({ schema: 1, published_at: NOW, agents: {} }) === null);
+  ok('sanitizeAgents rejects non-array agents (null)', core.sanitizeAgents({ schema: 1, published_at: NOW, agents: null }) === null);
+  ok('sanitizeAgents rejects non-array agents (string)', core.sanitizeAgents({ schema: 1, published_at: NOW, agents: 'none' }) === null);
+
+  const badRemotes = core.sanitizeAgents({
+    schema: 1,
+    published_at: NOW,
+    agents: [
+      { name: 'a1', species: 1, palette: 1, mood: 'waiting', title: 't', folder: 'f', remote: 'javascript:alert(1)', background: false },
+      { name: 'a2', species: 2, palette: 2, mood: 'working', title: 't', folder: 'f', remote: 'https://claude.ai.evil.com/code/session_abcdefgh', background: false },
+      { name: 'a3', species: 3, palette: 3, mood: 'unknown_mood', title: 't', folder: 'f', remote: 'https://claude.ai/code/session_abc/../x', background: true },
+    ],
+  });
+  ok('sanitizeAgents rejects javascript: remote -> null', badRemotes.agents[0].remote === null);
+  ok('sanitizeAgents rejects evil subdomain remote -> null', badRemotes.agents[1].remote === null);
+  ok('sanitizeAgents rejects path traversal remote -> null', badRemotes.agents[2].remote === null);
+  ok('sanitizeAgents unknown mood -> resting', badRemotes.agents[2].mood === 'resting');
+  ok('sanitizeAgents background boolean', badRemotes.agents[0].background === false && badRemotes.agents[2].background === true);
+
+  const badSpecies = core.sanitizeAgents({
+    schema: 1,
+    published_at: NOW,
+    agents: [
+      { name: 'badSp', species: 13, palette: 0, mood: 'working', title: 't', folder: 'f', remote: null, background: false },
+      { name: 'badPal', species: 0, palette: 6, mood: 'working', title: 't', folder: 'f', remote: null, background: false },
+      { name: 'good', species: 12, palette: 5, mood: 'working', title: 't', folder: 'f', remote: null, background: false },
+    ],
+  });
+  ok('sanitizeAgents drops species 13 and palette 6',
+    badSpecies.agents.length === 1 && badSpecies.agents[0].name === 'good');
+
+  const longStrings = core.sanitizeAgents({
+    schema: 1,
+    published_at: NOW,
+    agents: [
+      { name: 'n'.repeat(50), species: 0, palette: 0, mood: 'working', title: 't'.repeat(500), folder: 'f'.repeat(100), remote: null, background: false },
+    ],
+  });
+  ok('sanitizeAgents cuts name/title/folder to 24/80/40',
+    longStrings.agents[0].name.length === 24 &&
+    longStrings.agents[0].title.length === 80 &&
+    longStrings.agents[0].folder.length === 40);
+
+  const sixty = core.sanitizeAgents({
+    schema: 1,
+    published_at: NOW,
+    agents: Array.from({ length: 60 }, (_, i) => ({
+      name: 'a' + i, species: i % 13, palette: i % 6, mood: 'working', title: 'task', folder: 'repo', remote: null, background: false,
+    })),
+  });
+  ok('sanitizeAgents caps 60 agents to 40', sixty.agents.length === 40);
+
+  // Sort order: waiting, working, cheering, sleeping, resting; tie-break feed order
+  const sorted = core.sortAgents([
+    { name: 'r1', mood: 'resting' },
+    { name: 's1', mood: 'sleeping' },
+    { name: 'w1', mood: 'working' },
+    { name: 'wait1', mood: 'waiting' },
+    { name: 'c1', mood: 'cheering' },
+    { name: 'w2', mood: 'working' },
+    { name: 'wait2', mood: 'waiting' },
+  ]);
+  ok('sortAgents orders moods and preserves feed order',
+    JSON.stringify(sorted.map((a) => a.name)) === JSON.stringify(['wait1', 'wait2', 'w1', 'w2', 'c1', 's1', 'r1']),
+    sorted.map((a) => a.name));
+
+  // Staleness text
+  const u12 = core.agentsUpdated(NOW - 12, NOW);
+  ok('agentsUpdated 12s ago', u12.stale === false && u12.text === 'Updated 12 s ago', u12);
+  const u420 = core.agentsUpdated(NOW - 420, NOW);
+  ok('agentsUpdated 420s not stale', u420.stale === false && u420.text === 'Updated 7m 0s ago', u420);
+  const u421 = core.agentsUpdated(NOW - 421, NOW);
+  ok('agentsUpdated >7m is stale with clock time',
+    u421.stale === true && /^Mac offline since \d{1,2}:\d{2} (AM|PM) — showing last known$/.test(u421.text), u421);
+
+  // Cache & token clearing + refreshAgents
+  core.setToken(VALID_PAT);
+  let capturedUrl = null;
+  let capturedOpts = null;
+  globalThis.fetch = async (url, opts) => {
+    capturedUrl = url;
+    capturedOpts = opts;
+    return { ok: true, status: 200, text: async () => JSON.stringify(goodFeed) };
+  };
+  const res = await core.refreshAgents();
+  ok('refreshAgents calls URL_AGENTS with security opts',
+    res.ok === true &&
+    capturedUrl === core.URL_AGENTS &&
+    capturedOpts.headers.Authorization === 'Bearer ' + VALID_PAT &&
+    capturedOpts.cache === 'no-store' &&
+    capturedOpts.credentials === 'omit' &&
+    capturedOpts.referrerPolicy === 'no-referrer' &&
+    capturedOpts.redirect === 'error');
+  ok('refreshAgents caches in aicorner.cache',
+    storage.getItem(core.KEY_AGENTS_CACHE) !== null && core.getAgentsCache().agents.length === 1);
+
+  // Mid-flight token change discards response
+  globalThis.fetch = async () => {
+    storage.setItem(core.KEY_TOKEN, OTHER_PAT);
+    return { ok: true, status: 200, text: async () => JSON.stringify(goodFeed) };
+  };
+  const midRes = await core.refreshAgents();
+  ok('refreshAgents discards response on token change', midRes.ok === false && midRes.code === 'changed');
+
+  core.clearToken();
+  ok('clearToken removes aicorner.cache', storage.getItem(core.KEY_AGENTS_CACHE) === null);
+
+  // Demo sampleAgents coverage
+  const demo = core.sampleAgents(NOW);
+  const demoSpecies = new Set(demo.agents.map((a) => a.species));
+  const demoMoods = new Set(demo.agents.map((a) => a.mood));
+  ok('sampleAgents covers all 13 species', demoSpecies.size === 13);
+  ok('sampleAgents covers all 5 moods', demoMoods.size === 5);
+  ok('sampleAgents includes at least one without remote', demo.agents.some((a) => a.remote === null));
 }
 
 async function main() {
   await testCore();
+  await testAgents();
   await testWidget();
   await testBadJson();
   await testNotStarted();
