@@ -23,6 +23,12 @@ the private repo `ai-watch-data`, uploaded by the Mac app, and each device reads
 iOS decides when widgets refresh (15 minutes is a request), so widgets show reset **clock times**.
 To update the widget after a change here, copy the script again and paste it over the old one.
 
+## Agent Corner widget
+1. Install Scriptable. Open **Agent Corner** (`/agents/`) and tap **Copy widget script**.
+2. In Scriptable tap **+**, paste, and name it `Agent Corner`. It shares the same saved GitHub token as the AI Watch widget (if you have not added one yet, run it once to paste the token).
+3. Home screen: add a Scriptable widget (**medium** size recommended; small and large are also supported) → Edit Widget → Script: `Agent Corner`.
+4. Tap any character to open that session's Remote Control link.
+
 ## Colours
 Warm shades are Claude, cool blue to rose are Gemini, teal is GPT. Each model also has its own texture and a
 text label, so identity never depends on colour alone.

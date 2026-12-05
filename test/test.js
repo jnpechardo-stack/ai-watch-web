@@ -448,12 +448,15 @@ async function testCore() {
 }
 
 async function runWidget(options) {
-  const src = fs.readFileSync(path.join(ROOT, 'widget/AIWatchWidget.js'), 'utf8');
+  const scriptFile = options.file || 'widget/AIWatchWidget.js';
+  const src = fs.readFileSync(path.join(ROOT, scriptFile), 'utf8');
   const keychainMap = options.keychain || new Map();
   const filesMap = options.files || new Map();
   const requests = [];
   const addedTexts = [];
   const drawnTexts = [];
+  const fillRects = [];
+  const allStacks = [];
   const consoleCalls = [];
   let setWidgetCalls = 0;
   let completeCalls = 0;
@@ -465,6 +468,7 @@ async function runWidget(options) {
   class Color {
     constructor(hex, alpha = 1) { this.hex = hex; this.alpha = alpha; }
     static white() { return new Color('#FFFFFF'); }
+    static dynamic(light, dark) { return { light, dark }; }
   }
   class Path {
     constructor() { this.lines = []; }
@@ -492,39 +496,60 @@ async function runWidget(options) {
     strokePath() {}
     setFillColor() {}
     fillEllipse() {}
+    fillRect(r) { fillRects.push(r); }
     setTextAlignedCenter() {}
     setTextColor() {}
     setFont() {}
     drawTextInRect(str) { drawnTexts.push(String(str)); }
     getImage() { return { image: true }; }
   }
-  function makeText(val) {
+  function makeText(val, owner) {
     addedTexts.push(String(val));
-    return { font: null, textColor: null, lineLimit: 0, minimumScaleFactor: 1, centerAlignText() {} };
+    const t = { text: String(val), font: null, textColor: null, textOpacity: 1, lineLimit: 0, minimumScaleFactor: 1, centerAlignText() {} };
+    if (owner) owner.texts.push(t);
+    return t;
   }
-  function makeImage() {
-    return { imageSize: null, centerAlignImage() {} };
+  function makeImage(img, owner) {
+    const i = { image: img, imageSize: null, imageOpacity: 1, centerAlignImage() {} };
+    if (owner) owner.images.push(i);
+    return i;
   }
   function makeStack() {
-    return {
+    const s = {
       size: null,
+      url: undefined,
+      stacks: [],
+      texts: [],
+      images: [],
       layoutVertically() {},
       centerAlignContent() {},
       addSpacer() {},
-      addStack() { return makeStack(); },
-      addImage() { return makeImage(); },
-      addText(val) { return makeText(val); },
+      addStack() { const child = makeStack(); s.stacks.push(child); return child; },
+      addImage(img) { return makeImage(img, s); },
+      addText(val) { return makeText(val, s); },
     };
+    allStacks.push(s);
+    return s;
   }
   class ListWidget {
-    constructor() { this.refreshAfterDate = null; this.addAccessoryWidgetBackground = false; this.backgroundGradient = null; }
+    constructor() {
+      this.refreshAfterDate = null;
+      this.addAccessoryWidgetBackground = false;
+      this.backgroundGradient = null;
+      this.backgroundColor = null;
+      this.url = undefined;
+      this.stacks = [];
+      this.texts = [];
+      this.images = [];
+    }
     setPadding() {}
-    addText(val) { return makeText(val); }
+    addText(val) { return makeText(val, this); }
     addSpacer() {}
-    addStack() { return makeStack(); }
-    addImage() { return makeImage(); }
+    addStack() { const child = makeStack(); this.stacks.push(child); return child; }
+    addImage(img) { return makeImage(img, this); }
     async presentSmall() {}
     async presentMedium() {}
+    async presentLarge() {}
     async presentAccessoryRectangular() {}
   }
   class Request {
@@ -602,8 +627,8 @@ async function runWidget(options) {
     console: spyCon,
   };
 
-  await vm.runInNewContext('(async () => {\n' + src + '\n})()', sandbox, { filename: 'widget/AIWatchWidget.js' });
-  return { keychainMap, filesMap, requests, addedTexts, drawnTexts, consoleCalls, setWidgetCalls, completeCalls, setWidgetResult };
+  await vm.runInNewContext('(async () => {\n' + src + '\n})()', sandbox, { filename: scriptFile });
+  return { keychainMap, filesMap, requests, addedTexts, drawnTexts, fillRects, allStacks, consoleCalls, setWidgetCalls, completeCalls, setWidgetResult };
 }
 
 async function testWidget() {
@@ -733,6 +758,174 @@ async function testWidget() {
   });
   ok('widget runsInApp Remove token removes key and cache',
     !removeTok.keychainMap.has('aiwatch.token') && !removeTok.filesMap.has(CACHE_PATH));
+}
+
+async function testAgentCornerWidget() {
+  const NOW = Math.floor(Date.now() / 1000);
+  const VALID_PAT = 'github_pat_' + 'A1b2_'.repeat(8);
+  const FILE = 'widget/AgentCornerWidget.js';
+  const SPRITES_CACHE_PATH = '/docs/agentcorner-sprites.json';
+  const spritesRaw = fs.readFileSync(path.join(ROOT, 'agents/sprites.json'), 'utf8');
+
+  const R_WAIT = 'https://claude.ai/code/session_Wait0002b';
+  const R_WORK = 'https://claude.ai/code/session_Work0001a';
+  const R_CHEER = 'https://claude.ai/code/session_Cheer003c';
+  const R_REST = 'https://claude.ai/code/session_Rest0004d';
+
+  const makeFeed = (publishedAt, agents) => JSON.stringify({
+    schema: 1,
+    published_at: publishedAt,
+    agents,
+  });
+
+  const fiveAgents = [
+    { name: 'Mochi', species: 1, palette: 1, mood: 'working', title: 'Build widget', folder: 'ai-watch-web', remote: R_WORK, background: false },
+    { name: 'Nori', species: 3, palette: 3, mood: 'sleeping', title: 'Idle docs', folder: 'handbook', remote: null, background: false },
+    { name: 'Pixel', species: 0, palette: 0, mood: 'waiting', title: 'Approve migration', folder: 'payments-api', remote: R_WAIT, background: false },
+    { name: 'Bramble', species: 2, palette: 2, mood: 'cheering', title: 'All tests green', folder: 'sync-engine', remote: R_CHEER, background: false },
+    { name: 'Clover', species: 4, palette: 4, mood: 'resting', title: 'Standing by', folder: 'infra-ops', remote: R_REST, background: false },
+  ];
+
+  const route = (feedStr) => async (req) => {
+    req.response = { statusCode: 200 };
+    if (req.url.includes('sprites.json')) return spritesRaw;
+    return feedStr;
+  };
+
+  // Static check: no console logging in AgentCornerWidget.js
+  const acSrc = fs.readFileSync(path.join(ROOT, FILE), 'utf8');
+  ok('AgentCornerWidget.js has no console logging', !/\bconsole\s*\./.test(acSrc));
+
+  // Small layout: first (waiting) agent only, widget url = its remote, auth header checks
+  const sm = await runWidget({
+    file: FILE,
+    widgetFamily: 'small',
+    keychain: new Map([['aiwatch.token', VALID_PAT]]),
+    onRequest: route(makeFeed(NOW - 180, fiveAgents)),
+  });
+  ok('ac widget small calls setWidget & complete', sm.setWidgetCalls === 1 && sm.completeCalls === 1);
+  ok('ac widget small puts waiting agent first with remote url',
+    sm.setWidgetResult.url === R_WAIT &&
+    sm.addedTexts.includes('Pixel') &&
+    sm.addedTexts.includes('Needs you') &&
+    !sm.addedTexts.includes('Mochi'),
+    { url: sm.setWidgetResult.url, texts: sm.addedTexts });
+  ok('ac widget small draws sprite rects', sm.fillRects.length > 0);
+  const feedReq = sm.requests.find((r) => r.url.includes('agents.json'));
+  const spritesReq = sm.requests.find((r) => r.url.includes('sprites.json'));
+  ok('ac widget feed request has Authorization header and blocks redirects',
+    feedReq &&
+    feedReq.headers.Authorization === 'Bearer ' + VALID_PAT &&
+    typeof feedReq.onRedirect === 'function' && feedReq.onRedirect() === null);
+  ok('ac widget sprites request has NO Authorization header',
+    spritesReq &&
+    !Object.keys(spritesReq.headers || {}).some((k) => k.toLowerCase() === 'authorization'));
+  ok('ac widget console never receives token', !JSON.stringify(sm.consoleCalls).includes(VALID_PAT));
+
+  // Medium layout: 1 row of 4, per-stack urls, no-remote stack has no url & 45% opacity, waiting first, +1
+  const med = await runWidget({
+    file: FILE,
+    widgetFamily: 'medium',
+    keychain: new Map([['aiwatch.token', VALID_PAT]]),
+    onRequest: route(makeFeed(NOW - 180, fiveAgents)),
+  });
+  ok('ac widget medium has 1 row with 4 agent stacks',
+    med.setWidgetResult.stacks.length === 1 && med.setWidgetResult.stacks[0].stacks.length === 4);
+  const medCells = med.setWidgetResult.stacks[0].stacks;
+  ok('ac widget medium orders waiting first',
+    JSON.stringify(medCells.map((c) => c.texts[0].text)) === JSON.stringify(['Pixel', 'Mochi', 'Bramble', 'Nori']),
+    medCells.map((c) => c.texts.map((t) => t.text)));
+  ok('ac widget medium per-stack urls match remotes and no-remote has no url',
+    medCells[0].url === R_WAIT &&
+    medCells[1].url === R_WORK &&
+    medCells[2].url === R_CHEER &&
+    !medCells[3].url,
+    medCells.map((c) => c.url));
+  ok('ac widget medium no-remote stack dimmed to 45%',
+    medCells[3].images[0].imageOpacity === 0.45 &&
+    medCells[3].texts.every((t) => t.textOpacity === 0.45));
+  ok('ac widget medium shows +1 for 5th agent and Updated 3m ago',
+    med.addedTexts.some((t) => t.includes('+1')) &&
+    med.addedTexts.some((t) => t.includes('Updated 3m ago')),
+    med.addedTexts);
+
+  // Large layout: 2 rows (4 + 1), titles included, per-stack urls
+  const lg = await runWidget({
+    file: FILE,
+    widgetFamily: 'large',
+    keychain: new Map([['aiwatch.token', VALID_PAT]]),
+    onRequest: route(makeFeed(NOW - 180, fiveAgents)),
+  });
+  ok('ac widget large has 2 rows (4 + 1)',
+    lg.setWidgetResult.stacks.length === 2 &&
+    lg.setWidgetResult.stacks[0].stacks.length === 4 &&
+    lg.setWidgetResult.stacks[1].stacks.length === 1);
+  const lgCells = [...lg.setWidgetResult.stacks[0].stacks, ...lg.setWidgetResult.stacks[1].stacks];
+  ok('ac widget large shows titles and per-stack urls',
+    lgCells[0].texts.some((t) => t.text === 'Approve migration') &&
+    lgCells[0].url === R_WAIT &&
+    !lgCells[3].url &&
+    lgCells[4].url === R_REST &&
+    lgCells[4].texts[0].text === 'Clover');
+
+  // Stale feed (>7m) shows "Mac offline" and dims all characters to 45%
+  const stale = await runWidget({
+    file: FILE,
+    widgetFamily: 'medium',
+    keychain: new Map([['aiwatch.token', VALID_PAT]]),
+    onRequest: route(makeFeed(NOW - 600, fiveAgents)),
+  });
+  ok('ac widget stale feed shows Mac offline', stale.addedTexts.some((t) => t.includes('Mac offline')), stale.addedTexts);
+  ok('ac widget stale feed dims all characters to 45%',
+    stale.setWidgetResult.stacks[0].stacks.every((c) =>
+      c.images[0].imageOpacity === 0.45 && c.texts.every((t) => t.textOpacity === 0.45)));
+
+  // Unsafe remote: javascript:alert(1) yields no url
+  const badRemoteAgents = [
+    { name: 'Evil', species: 0, palette: 0, mood: 'waiting', title: 'XSS', folder: 'x', remote: 'javascript:alert(1)', background: false },
+  ];
+  const badRemoteMed = await runWidget({
+    file: FILE,
+    widgetFamily: 'medium',
+    keychain: new Map([['aiwatch.token', VALID_PAT]]),
+    onRequest: route(makeFeed(NOW - 60, badRemoteAgents)),
+  });
+  ok('ac widget javascript: remote yields no url (medium)', !badRemoteMed.setWidgetResult.stacks[0].stacks[0].url);
+  const badRemoteSm = await runWidget({
+    file: FILE,
+    widgetFamily: 'small',
+    keychain: new Map([['aiwatch.token', VALID_PAT]]),
+    onRequest: route(makeFeed(NOW - 60, badRemoteAgents)),
+  });
+  ok('ac widget javascript: remote yields no url (small)', !badRemoteSm.setWidgetResult.url);
+
+  // No token
+  const noTok = await runWidget({ file: FILE, widgetFamily: 'medium' });
+  ok('ac widget no token makes no request', noTok.requests.length === 0);
+  ok('ac widget no token asks to open Scriptable', noTok.addedTexts.some((t) => /open scriptable/i.test(t)), noTok.addedTexts);
+
+  // Invalid sprites cache is re-fetched; valid fresh sprites cache is reused without fetching
+  const badCacheFiles = new Map([[SPRITES_CACHE_PATH, '{"invalid":true}']]);
+  const refetch = await runWidget({
+    file: FILE,
+    widgetFamily: 'medium',
+    keychain: new Map([['aiwatch.token', VALID_PAT]]),
+    files: badCacheFiles,
+    onRequest: route(makeFeed(NOW - 60, fiveAgents)),
+  });
+  ok('ac widget invalid sprites cache is re-fetched',
+    refetch.requests.some((r) => r.url.includes('sprites.json')) &&
+    refetch.fillRects.length > 0);
+  const reuse = await runWidget({
+    file: FILE,
+    widgetFamily: 'medium',
+    keychain: new Map([['aiwatch.token', VALID_PAT]]),
+    files: refetch.filesMap,
+    onRequest: route(makeFeed(NOW - 60, fiveAgents)),
+  });
+  ok('ac widget valid fresh sprites cache avoids re-fetch',
+    !reuse.requests.some((r) => r.url.includes('sprites.json')) &&
+    reuse.fillRects.length > 0);
 }
 
 function getTrackedFiles() {
@@ -881,6 +1074,8 @@ async function testServiceWorker() {
   ok('sw caches agents/', (await dispatch('agents/')) === true);
   ok('sw caches agents/?demo=1', (await dispatch('agents/?demo=1')) === true);
   ok('sw caches agents/agents.js', (await dispatch('agents/agents.js')) === true);
+  ok('sw caches widget/AgentCornerWidget.js', (await dispatch('widget/AgentCornerWidget.js')) === true);
+  ok('sw ignores agents/sprites.json', (await dispatch('agents/sprites.json')) === false);
 }
 
 async function testAgents() {
@@ -1034,6 +1229,7 @@ async function main() {
   await testCore();
   await testAgents();
   await testWidget();
+  await testAgentCornerWidget();
   await testBadJson();
   await testNotStarted();
   testStatic();

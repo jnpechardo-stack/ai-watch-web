@@ -9,6 +9,8 @@
   const elNoToken = document.getElementById('no-token');
   const elStage = document.getElementById('stage');
   const elGrid = document.getElementById('grid');
+  const elCopyWidget = document.getElementById('copy-widget');
+  const elCopyStatus = document.getElementById('copy-status');
 
   const isDemo = new URLSearchParams(window.location.search).get('demo') === '1';
   const CSS_SCALE = 4; // 4 CSS px per sprite pixel -> 80x80 CSS px
@@ -303,6 +305,31 @@
   elRefresh.addEventListener('click', () => {
     doRefresh();
   });
+
+  if (elCopyWidget && elCopyStatus) {
+    elCopyWidget.addEventListener('click', () => {
+      if (!navigator.clipboard || typeof ClipboardItem === 'undefined') {
+        elCopyStatus.textContent = 'Clipboard copy is not available in this browser.';
+        return;
+      }
+      const item = new ClipboardItem({
+        'text/plain': fetch('../widget/AgentCornerWidget.js')
+          .then((r) => {
+            if (!r.ok) throw new Error();
+            return r.text();
+          })
+          .then((t) => new Blob([t], { type: 'text/plain' })),
+      });
+      navigator.clipboard.write([item]).then(
+        () => {
+          elCopyStatus.textContent = 'Copied widget script. Paste it into Scriptable.';
+        },
+        () => {
+          elCopyStatus.textContent = 'Could not copy the widget script.';
+        }
+      );
+    });
+  }
 
   document.addEventListener('visibilitychange', () => {
     if (document.visibilityState !== 'visible') {
