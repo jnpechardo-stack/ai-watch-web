@@ -349,7 +349,18 @@
   }, 1000);
 
   if ('serviceWorker' in navigator) {
-    navigator.serviceWorker.register('../sw.js', { scope: '../' }).catch(() => {});
+    // A new version takes over as soon as it is installed; reload once so this screen uses it too.
+    let hadController = !!navigator.serviceWorker.controller;
+    navigator.serviceWorker.addEventListener('controllerchange', () => {
+      if (hadController) window.location.reload();
+      hadController = true;
+    });
+    navigator.serviceWorker.register('../sw.js', { scope: '../' }).then((reg) => {
+      // Home Screen apps stay alive in the background: look for a new version each time it comes back.
+      document.addEventListener('visibilitychange', () => {
+        if (document.visibilityState === 'visible') reg.update().catch(() => {});
+      });
+    }).catch(() => {});
   }
 
   evaluateState();
