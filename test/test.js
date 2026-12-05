@@ -780,7 +780,7 @@ async function testAgentCornerWidget() {
 
   const fiveAgents = [
     { name: 'Mochi', species: 1, palette: 1, mood: 'working', title: 'Build widget', folder: 'ai-watch-web', remote: R_WORK, background: false },
-    { name: 'Nori', species: 3, palette: 3, mood: 'sleeping', title: 'Idle docs', folder: 'handbook', remote: null, background: false },
+    { name: 'Nori', species: 3, palette: 3, mood: 'working', title: 'Write docs', folder: 'handbook', remote: null, background: false },
     { name: 'Pixel', species: 0, palette: 0, mood: 'waiting', title: 'Approve migration', folder: 'payments-api', remote: R_WAIT, background: false },
     { name: 'Bramble', species: 2, palette: 2, mood: 'cheering', title: 'All tests green', folder: 'sync-engine', remote: R_CHEER, background: false },
     { name: 'Clover', species: 4, palette: 4, mood: 'resting', title: 'Standing by', folder: 'infra-ops', remote: R_REST, background: false },
@@ -833,40 +833,94 @@ async function testAgentCornerWidget() {
     med.setWidgetResult.stacks.length === 1 && med.setWidgetResult.stacks[0].stacks.length === 4);
   const medCells = med.setWidgetResult.stacks[0].stacks;
   ok('ac widget medium orders waiting first',
-    JSON.stringify(medCells.map((c) => c.texts[0].text)) === JSON.stringify(['Pixel', 'Mochi', 'Bramble', 'Nori']),
+    JSON.stringify(medCells.map((c) => c.texts[0].text)) === JSON.stringify(['Pixel', 'Mochi', 'Nori', 'Bramble']),
     medCells.map((c) => c.texts.map((t) => t.text)));
   ok('ac widget medium per-stack urls match remotes and no-remote has no url',
     medCells[0].url === R_WAIT &&
     medCells[1].url === R_WORK &&
-    medCells[2].url === R_CHEER &&
-    !medCells[3].url,
+    !medCells[2].url &&
+    medCells[3].url === R_CHEER,
     medCells.map((c) => c.url));
   ok('ac widget medium no-remote stack dimmed to 45%',
-    medCells[3].images[0].imageOpacity === 0.45 &&
-    medCells[3].texts.every((t) => t.textOpacity === 0.45));
-  ok('ac widget medium shows +1 for 5th agent and Updated 3m ago',
-    med.addedTexts.some((t) => t.includes('+1')) &&
+    medCells[2].images[0].imageOpacity === 0.45 &&
+    medCells[2].texts.every((t) => t.textOpacity === 0.45));
+  ok('ac widget medium background opens the Agents page', med.setWidgetResult.url === 'https://jnpechardo-stack.github.io/ai-watch-web/agents/');
+  ok('ac widget medium hides the idle agent, counts it, and shows Updated 3m ago',
+    !medCells.some((c) => c.texts[0].text === 'Clover') &&
+    med.addedTexts.some((t) => t.includes('1 idle')) &&
+    !med.addedTexts.some((t) => t.includes('more')) &&
     med.addedTexts.some((t) => t.includes('Updated 3m ago')),
     med.addedTexts);
 
-  // Large layout: 2 rows (4 + 1), titles included, per-stack urls
+  // Large layout: active agents only (1 row of 4), titles included, per-stack urls
   const lg = await runWidget({
     file: FILE,
     widgetFamily: 'large',
     keychain: new Map([['aiwatch.token', VALID_PAT]]),
     onRequest: route(makeFeed(NOW - 180, fiveAgents)),
   });
-  ok('ac widget large has 2 rows (4 + 1)',
-    lg.setWidgetResult.stacks.length === 2 &&
-    lg.setWidgetResult.stacks[0].stacks.length === 4 &&
-    lg.setWidgetResult.stacks[1].stacks.length === 1);
-  const lgCells = [...lg.setWidgetResult.stacks[0].stacks, ...lg.setWidgetResult.stacks[1].stacks];
+  ok('ac widget large has 1 row of 4 active agents',
+    lg.setWidgetResult.stacks.length === 1 &&
+    lg.setWidgetResult.stacks[0].stacks.length === 4);
+  const lgCells = lg.setWidgetResult.stacks[0].stacks;
   ok('ac widget large shows titles and per-stack urls',
     lgCells[0].texts.some((t) => t.text === 'Approve migration') &&
     lgCells[0].url === R_WAIT &&
-    !lgCells[3].url &&
-    lgCells[4].url === R_REST &&
-    lgCells[4].texts[0].text === 'Clover');
+    !lgCells[2].url &&
+    lgCells[3].url === R_CHEER &&
+    !lgCells.some((c) => c.texts[0].text === 'Clover'));
+
+  // More active agents than slots: needs-you first, then working, then done; idle never take a slot
+  const R_X = (n) => 'https://claude.ai/code/session_Many000' + n + 'z';
+  const many = [
+    { name: 'IdleA', species: 0, palette: 0, mood: 'resting', title: '', folder: 'a', remote: R_X(1), background: false },
+    { name: 'IdleB', species: 1, palette: 1, mood: 'sleeping', title: '', folder: 'b', remote: R_X(2), background: false },
+    { name: 'DoneA', species: 2, palette: 2, mood: 'cheering', title: '', folder: 'c', remote: R_X(3), background: false },
+    { name: 'WorkA', species: 3, palette: 3, mood: 'working', title: '', folder: 'd', remote: R_X(4), background: false },
+    { name: 'WorkB', species: 4, palette: 4, mood: 'working', title: '', folder: 'e', remote: R_X(5), background: false },
+    { name: 'WaitA', species: 5, palette: 5, mood: 'waiting', title: '', folder: 'f', remote: R_X(6), background: false },
+    { name: 'WorkC', species: 6, palette: 0, mood: 'working', title: '', folder: 'g', remote: R_X(7), background: false },
+  ];
+  const manyMed = await runWidget({
+    file: FILE,
+    widgetFamily: 'medium',
+    keychain: new Map([['aiwatch.token', VALID_PAT]]),
+    onRequest: route(makeFeed(NOW - 60, many)),
+  });
+  ok('ac widget medium picks needs-you then working agents over done and idle',
+    JSON.stringify(manyMed.setWidgetResult.stacks[0].stacks.map((c) => c.texts[0].text)) ===
+      JSON.stringify(['WaitA', 'WorkA', 'WorkB', 'WorkC']),
+    manyMed.setWidgetResult.stacks[0].stacks.map((c) => c.texts[0].text));
+  ok('ac widget medium footer counts hidden active and idle agents',
+    manyMed.addedTexts.some((t) => t.includes('+1 more') && t.includes('2 idle')), manyMed.addedTexts);
+  const manySm = await runWidget({
+    file: FILE,
+    widgetFamily: 'small',
+    keychain: new Map([['aiwatch.token', VALID_PAT]]),
+    onRequest: route(makeFeed(NOW - 60, many)),
+  });
+  ok('ac widget small shows the agent that needs you', manySm.setWidgetResult.url === R_X(6));
+
+  // Sessions open but none active: "No active tasks"; no sessions at all: "No sessions running"
+  const idleOnly = await runWidget({
+    file: FILE,
+    widgetFamily: 'medium',
+    keychain: new Map([['aiwatch.token', VALID_PAT]]),
+    onRequest: route(makeFeed(NOW - 60, many.slice(0, 2))),
+  });
+  ok('ac widget all-idle shows No active tasks and the idle count',
+    idleOnly.addedTexts.includes('No active tasks') &&
+    idleOnly.addedTexts.some((t) => t.includes('2 idle')) &&
+    idleOnly.setWidgetResult.url === 'https://jnpechardo-stack.github.io/ai-watch-web/agents/' &&
+    idleOnly.setWidgetResult.stacks.length === 0, idleOnly.addedTexts);
+  const none = await runWidget({
+    file: FILE,
+    widgetFamily: 'medium',
+    keychain: new Map([['aiwatch.token', VALID_PAT]]),
+    onRequest: route(makeFeed(NOW - 60, [])),
+  });
+  ok('ac widget no sessions shows No sessions running',
+    none.addedTexts.includes('No sessions running') && !none.addedTexts.includes('No active tasks'), none.addedTexts);
 
   // Stale feed (>7m) shows "Mac offline" and dims all characters to 45%
   const stale = await runWidget({
@@ -897,7 +951,7 @@ async function testAgentCornerWidget() {
     keychain: new Map([['aiwatch.token', VALID_PAT]]),
     onRequest: route(makeFeed(NOW - 60, badRemoteAgents)),
   });
-  ok('ac widget javascript: remote yields no url (small)', !badRemoteSm.setWidgetResult.url);
+  ok('ac widget javascript: remote falls back to the Agents page (small)', badRemoteSm.setWidgetResult.url === 'https://jnpechardo-stack.github.io/ai-watch-web/agents/');
 
   // No token
   const noTok = await runWidget({ file: FILE, widgetFamily: 'medium' });

@@ -18,6 +18,9 @@ const SPRITES_MAX_AGE = 7 * 86400;
 
 const MOOD_ORDER = { waiting: 0, working: 1, cheering: 2, sleeping: 3, resting: 4 };
 const MOODS = Object.keys(MOOD_ORDER);
+// Tapping the widget outside a character opens the full Agent Corner page.
+const PAGE_URL = 'https://jnpechardo-stack.github.io/ai-watch-web/agents/';
+const ACTIVE_MOODS = ['waiting', 'working', 'cheering'];
 const REMOTE_RE = /^https:\/\/claude\.ai\/code\/session_[A-Za-z0-9]{8,64}$/;
 const HEX_RE = /^#[0-9a-f]{6}$/;
 
@@ -255,6 +258,7 @@ function build(family, result) {
   w.backgroundColor = BG;
   w.setPadding(10, 10, 8, 10);
   w.refreshAfterDate = new Date(Date.now() + 5 * 60 * 1000);
+  w.url = PAGE_URL;
 
   if (!result.data) {
     w.addSpacer();
@@ -265,14 +269,20 @@ function build(family, result) {
     return w;
   }
 
-  const sorted = sortAgents(result.data.agents);
+  // Only active sessions take a slot (needs you, working, just done), in that order;
+  // idle ones are counted in the footer instead.
+  const all = sortAgents(result.data.agents);
+  const sorted = all.filter((a) => ACTIVE_MOODS.includes(a.mood));
+  const idle = all.length - sorted.length;
   const offline = Math.max(0, Math.floor(now - result.data.published_at)) > STALE_AFTER;
 
   if (!sorted.length) {
     w.addSpacer();
-    addText(w, 'No sessions running', 12, MUTED, { lines: 2, center: true });
+    addText(w, 'Agent Corner', 13, INK, { bold: true, center: true });
+    w.addSpacer(2);
+    addText(w, all.length ? 'No active tasks' : 'No sessions running', 12, MUTED, { lines: 2, center: true });
     w.addSpacer();
-    addText(w, footerText(result.data, result.problem), 9, MUTED, { center: true });
+    addText(w, (idle > 0 ? idle + ' idle · ' : '') + footerText(result.data, result.problem), 9, MUTED, { center: true });
     return w;
   }
 
@@ -317,7 +327,9 @@ function build(family, result) {
   }
   w.addSpacer();
 
-  const foot = footerText(result.data, result.problem) + (extra > 0 ? ' · +' + extra : '');
+  let foot = footerText(result.data, result.problem);
+  if (extra > 0) foot += ' · +' + extra + ' more';
+  if (idle > 0) foot += ' · ' + idle + ' idle';
   addText(w, foot, 9, MUTED, { center: true });
   return w;
 }
