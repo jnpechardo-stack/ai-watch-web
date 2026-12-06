@@ -885,16 +885,19 @@ async function testAgentCornerWidget() {
     med.addedTexts.some((t) => t.includes('Updated 3m ago')),
     med.addedTexts);
 
-  // Large layout: active agents only (1 row of 4), titles included, per-stack urls
+  // Large layout: active agents first, then idle ones fill spare slots (rows of 4), titles, per-stack urls
   const lg = await runWidget({
     file: FILE,
     widgetFamily: 'large',
     keychain: new Map([['aiwatch.token', VALID_PAT]]),
     onRequest: route(makeFeed(NOW - 180, fiveAgents)),
   });
-  ok('ac widget large has 1 row of 4 active agents',
-    lg.setWidgetResult.stacks.length === 1 &&
-    lg.setWidgetResult.stacks[0].stacks.length === 4);
+  ok('ac widget large has a row of 4 active agents, then the idle one',
+    lg.setWidgetResult.stacks.length === 2 &&
+    lg.setWidgetResult.stacks[0].stacks.length === 4 &&
+    lg.setWidgetResult.stacks[1].stacks.length === 1 &&
+    lg.setWidgetResult.stacks[1].stacks[0].texts[0].text === 'Clover');
+  ok('ac widget large does not count a shown idle agent in the footer', !lg.addedTexts.some((t) => t.includes('idle')), lg.addedTexts);
   const lgCells = lg.setWidgetResult.stacks[0].stacks;
   ok('ac widget large shows titles and per-stack urls',
     lgCells[0].texts.some((t) => t.text === 'Approve migration') &&
@@ -902,6 +905,15 @@ async function testAgentCornerWidget() {
     !lgCells[2].url &&
     lgCells[3].url === R_CHEER &&
     !lgCells.some((c) => c.texts[0].text === 'Clover'));
+  {
+    // 14 agents: 12 slots, active first; 2 left over are counted in the footer
+    const lots = Array.from({ length: 14 }, (_, i) => ({ name: 'A' + i, species: i % 7, palette: i % 6,
+      mood: i < 10 ? 'working' : 'resting', title: 't' + i, folder: 'f', remote: 'https://claude.ai/code/session_Lots' + String(i).padStart(4, '0') + 'z', background: false }));
+    const big = await runWidget({ file: FILE, widgetFamily: 'large', keychain: new Map([['aiwatch.token', VALID_PAT]]), onRequest: route(makeFeed(NOW - 60, lots)) });
+    const rows = big.setWidgetResult.stacks;
+    ok('ac widget large shows 12 agents in 3 rows of 4', rows.length === 3 && rows.every((r) => r.stacks.length === 4), rows.map((r) => r.stacks.length));
+    ok('ac widget large footer counts the 2 idle agents left out', big.addedTexts.some((t) => t.includes('2 idle')) && !big.addedTexts.some((t) => t.includes('more')), big.addedTexts);
+  }
 
   // More active agents than slots: needs-you first, then working, then done; idle never take a slot
   const R_X = (n) => 'https://claude.ai/code/session_Many000' + n + 'z';

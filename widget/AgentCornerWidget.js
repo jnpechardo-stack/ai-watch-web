@@ -246,7 +246,7 @@ function addAgentCell(parent, agent, sprites, opts) {
   addText(col, agent.name, opts.nameSize, INK, { bold: true, dim, center: true });
   if (opts.showTitle && agent.title) {
     col.addSpacer(1);
-    addText(col, agent.title, 9, MUTED, { lines: 2, dim, center: true });
+    addText(col, agent.title, 9, MUTED, { lines: opts.titleLines || 2, dim, center: true });
   }
   const meta = MOOD_INFO[agent.mood] || MOOD_INFO.resting;
   addText(col, meta.label, opts.statusSize, meta.color, { bold: agent.mood === 'waiting', dim, center: true });
@@ -286,7 +286,7 @@ function build(family, result) {
     return w;
   }
 
-  let extra = 0;
+  let extra = 0, idleHidden = idle;
   w.addSpacer();
   if (family === 'small') {
     const first = sorted[0];
@@ -304,14 +304,18 @@ function build(family, result) {
     const meta = MOOD_INFO[first.mood] || MOOD_INFO.resting;
     addText(w, meta.label, 10, meta.color, { bold: first.mood === 'waiting', dim, center: true });
   } else if (family === 'large') {
-    const shown = sorted.slice(0, 8);
-    extra = Math.max(0, sorted.length - 8);
+    // Up to 12 agents in rows of 4: active ones first, then idle ones fill any spare slots.
+    const LARGE_SLOTS = 12;
+    const idleList = all.filter((a) => !ACTIVE_MOODS.includes(a.mood));
+    const shown = sorted.concat(idleList).slice(0, LARGE_SLOTS);
+    extra = Math.max(0, sorted.length - LARGE_SLOTS);
+    idleHidden = idle - shown.filter((a) => !ACTIVE_MOODS.includes(a.mood)).length;
     for (let r = 0; r < shown.length; r += 4) {
-      if (r > 0) w.addSpacer(10);
+      if (r > 0) w.addSpacer(8);
       const row = w.addStack();
       for (const agent of shown.slice(r, r + 4)) {
         row.addSpacer();
-        addAgentCell(row, agent, result.sprites, { offline, imgSize: 40, nameSize: 11, statusSize: 9, showTitle: true });
+        addAgentCell(row, agent, result.sprites, { offline, imgSize: 36, nameSize: 11, statusSize: 9, showTitle: true, titleLines: 1 });
       }
       row.addSpacer();
     }
@@ -329,7 +333,7 @@ function build(family, result) {
 
   let foot = footerText(result.data, result.problem);
   if (extra > 0) foot += ' · +' + extra + ' more';
-  if (idle > 0) foot += ' · ' + idle + ' idle';
+  if (idleHidden > 0) foot += ' · ' + idleHidden + ' idle';
   addText(w, foot, 9, MUTED, { center: true });
   return w;
 }
@@ -357,13 +361,15 @@ async function menu() {
   const a = new Alert();
   a.title = 'Agent Corner';
   a.addAction('Preview medium');
+  a.addAction('Preview large');
   a.addAction('Replace token');
   a.addDestructiveAction('Remove token');
   a.addCancelAction('Close');
   const pick = await a.presentSheet();
   if (pick === 0) await build('medium', await load()).presentMedium();
-  else if (pick === 1) await askToken();
-  else if (pick === 2) { if (Keychain.contains(KEY)) Keychain.remove(KEY); clearCache(); }
+  else if (pick === 1) await build('large', await load()).presentLarge();
+  else if (pick === 2) await askToken();
+  else if (pick === 3) { if (Keychain.contains(KEY)) Keychain.remove(KEY); clearCache(); }
 }
 
 if (config.runsInApp) await menu();
