@@ -229,37 +229,37 @@ function footerText(data, problem) {
 
 // Scriptable does not centre items in a vertical stack reliably: put each one in its own
 // row with flexible space on both sides.
-function centredRow(col, url) {
+function centredRow(col) {
   const row = col.addStack(); // stacks are horizontal by default
-  if (url) row.url = url;
   row.addSpacer();
   return row;
 }
 
-// A character's session link goes on its stack, every row and every item in it: a tap on an
-// item without its own link otherwise falls through to the widget's link (the Agents page).
+// One link per character, on its outer stack only. Links nested inside each other (cell, row,
+// sprite, text) do not work in a widget: the tap then falls through and opens Scriptable.
 function addAgentCell(parent, agent, sprites, opts) {
   const col = parent.addStack();
   col.layoutVertically();
   col.centerAlignContent();
   if (opts.width) col.size = new Size(opts.width, 0);
-  const url = agent.remote || null;
-  if (url) col.url = url;
+  if (agent.remote) {
+    col.url = agent.remote;
+    // A nearly invisible fill makes the whole cell count as the link, not just the drawn pixels.
+    col.backgroundColor = new Color('#000000', 0.01);
+  }
   const dim = opts.offline || !agent.remote;
   const line = (value, size, color, o) => {
-    const r = centredRow(col, url);
-    const t = addText(r, value, size, color, o);
-    if (url) t.url = url;
+    const r = centredRow(col);
+    addText(r, value, size, color, o);
     r.addSpacer();
   };
   // Whole-number scale so pixel art stays sharp (drawn size = shown size).
   const img = drawSprite(sprites, agent.species, agent.palette, agent.mood, opts.imgSize / 20);
   if (img) {
-    const r = centredRow(col, url);
+    const r = centredRow(col);
     const iw = r.addImage(img);
     iw.imageSize = new Size(opts.imgSize, opts.imgSize);
     iw.centerAlignImage();
-    if (url) iw.url = url;
     if (dim) iw.imageOpacity = 0.45;
     r.addSpacer();
   }
@@ -369,8 +369,7 @@ function build(family, result) {
   const row = w.addStack();
   row.url = PAGE_URL;
   row.addSpacer();
-  const t = addText(row, (foot ? foot + ' · ' : '') + 'Open Agent Corner ›', 9, MUTED, { center: true });
-  t.url = PAGE_URL;
+  addText(row, (foot ? foot + ' · ' : '') + 'Open Agent Corner ›', 9, MUTED, { center: true });
   row.addSpacer();
   return w;
 }

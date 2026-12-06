@@ -876,13 +876,16 @@ async function testAgentCornerWidget() {
     medCells.every((c) => c.size && c.size.width === 68),
     medCells.map((c) => c.stacks.map((r) => r.items)));
   {
-    // Taps on the sprite or text must open the session, not fall through to the Agents page.
+    // One link per character, on its outer stack only: links nested inside each other do not
+    // work in a widget (the tap opens Scriptable).
     const raw = med.setWidgetResult.stacks[0].stacks;
-    const linksIn = (c) => [c.url, ...c.stacks.map((r) => r.url), ...c.stacks.flatMap((r) => [...r.images, ...r.texts].map((x) => x.url))];
-    ok('ac widget every row, sprite and text in a cell opens that session',
-      linksIn(raw[0]).every((u) => u === R_WAIT) && linksIn(raw[1]).every((u) => u === R_WORK) &&
-      linksIn(raw[3]).every((u) => u === R_CHEER), raw.map(linksIn));
-    ok('ac widget cell without a session has no link anywhere', linksIn(raw[2]).every((u) => !u), linksIn(raw[2]));
+    const inner = (c) => [...c.stacks.map((r) => r.url), ...c.stacks.flatMap((r) => [...r.images, ...r.texts].map((x) => x.url))];
+    ok('ac widget each character has exactly one link, on its outer stack, none nested inside',
+      raw[0].url === R_WAIT && raw[1].url === R_WORK && raw[3].url === R_CHEER &&
+      raw.every((c) => inner(c).every((u) => !u)), raw.map((c) => [c.url, ...inner(c)]));
+    ok('ac widget cell without a session has no link', !raw[2].url, raw[2].url);
+    ok('ac widget linked cells get a near-invisible fill so the whole cell is tappable',
+      raw[0].backgroundColor && raw[0].backgroundColor.alpha === 0.01 && !raw[2].backgroundColor, [raw[0].backgroundColor, raw[2].backgroundColor]);
   }
   ok('ac widget medium orders waiting first',
     JSON.stringify(medCells.map((c) => c.texts[0].text)) === JSON.stringify(['Pixel', 'Mochi', 'Nori', 'Bramble']),
@@ -901,7 +904,7 @@ async function testAgentCornerWidget() {
     // the footer row (and its text) opens the Agents page instead.
     const foot = med.setWidgetResult.stacks[1];
     ok('ac widget medium has no widget-wide link; the footer opens the Agents page',
-      !med.setWidgetResult.url && foot.url === 'https://jnpechardo-stack.github.io/ai-watch-web/agents/' && foot.texts[0].url === 'https://jnpechardo-stack.github.io/ai-watch-web/agents/' &&
+      !med.setWidgetResult.url && foot.url === 'https://jnpechardo-stack.github.io/ai-watch-web/agents/' && !foot.texts[0].url &&
       foot.texts[0].text.endsWith('Open Agent Corner ›'), [med.setWidgetResult.url, foot.url, foot.texts.map((t) => t.text)]);
   }
   ok('ac widget medium: idle agent left out only for lack of room (+1 more), shows Updated 3m ago',
