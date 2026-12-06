@@ -304,18 +304,18 @@ function build(family, result) {
     const meta = MOOD_INFO[first.mood] || MOOD_INFO.resting;
     addText(w, meta.label, 10, meta.color, { bold: first.mood === 'waiting', dim, center: true });
   } else if (family === 'large') {
-    // Up to 12 agents in rows of 4: active ones first, then idle ones fill any spare slots.
-    const LARGE_SLOTS = 12;
+    // Up to 6 agents, 3 columns by 2 rows: active ones first, then idle ones fill any spare slots.
+    const LARGE_SLOTS = 6, COLS = 3;
     const idleList = all.filter((a) => !ACTIVE_MOODS.includes(a.mood));
     const shown = sorted.concat(idleList).slice(0, LARGE_SLOTS);
     extra = Math.max(0, sorted.length - LARGE_SLOTS);
     idleHidden = idle - shown.filter((a) => !ACTIVE_MOODS.includes(a.mood)).length;
-    for (let r = 0; r < shown.length; r += 4) {
-      if (r > 0) w.addSpacer(8);
+    for (let r = 0; r < shown.length; r += COLS) {
+      if (r > 0) w.addSpacer(14);
       const row = w.addStack();
-      for (const agent of shown.slice(r, r + 4)) {
+      for (const agent of shown.slice(r, r + COLS)) {
         row.addSpacer();
-        addAgentCell(row, agent, result.sprites, { offline, imgSize: 36, nameSize: 11, statusSize: 9, showTitle: true, titleLines: 1 });
+        addAgentCell(row, agent, result.sprites, { offline, imgSize: 60, nameSize: 13, statusSize: 10, showTitle: true, titleLines: 2 });
       }
       row.addSpacer();
     }

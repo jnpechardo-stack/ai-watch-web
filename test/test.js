@@ -885,20 +885,20 @@ async function testAgentCornerWidget() {
     med.addedTexts.some((t) => t.includes('Updated 3m ago')),
     med.addedTexts);
 
-  // Large layout: active agents first, then idle ones fill spare slots (rows of 4), titles, per-stack urls
+  // Large layout: active agents first, then idle ones fill spare slots (3 columns, 2 rows), titles, per-stack urls
   const lg = await runWidget({
     file: FILE,
     widgetFamily: 'large',
     keychain: new Map([['aiwatch.token', VALID_PAT]]),
     onRequest: route(makeFeed(NOW - 180, fiveAgents)),
   });
-  ok('ac widget large has a row of 4 active agents, then the idle one',
+  ok('ac widget large has a row of 3 active agents, then the 4th active and the idle one',
     lg.setWidgetResult.stacks.length === 2 &&
-    lg.setWidgetResult.stacks[0].stacks.length === 4 &&
-    lg.setWidgetResult.stacks[1].stacks.length === 1 &&
-    lg.setWidgetResult.stacks[1].stacks[0].texts[0].text === 'Clover');
+    lg.setWidgetResult.stacks[0].stacks.length === 3 &&
+    lg.setWidgetResult.stacks[1].stacks.length === 2 &&
+    lg.setWidgetResult.stacks[1].stacks[1].texts[0].text === 'Clover');
   ok('ac widget large does not count a shown idle agent in the footer', !lg.addedTexts.some((t) => t.includes('idle')), lg.addedTexts);
-  const lgCells = lg.setWidgetResult.stacks[0].stacks;
+  const lgCells = lg.setWidgetResult.stacks[0].stacks.concat(lg.setWidgetResult.stacks[1].stacks.slice(0, 1));
   ok('ac widget large shows titles and per-stack urls',
     lgCells[0].texts.some((t) => t.text === 'Approve migration') &&
     lgCells[0].url === R_WAIT &&
@@ -906,13 +906,13 @@ async function testAgentCornerWidget() {
     lgCells[3].url === R_CHEER &&
     !lgCells.some((c) => c.texts[0].text === 'Clover'));
   {
-    // 14 agents: 12 slots, active first; 2 left over are counted in the footer
+    // 14 agents (10 working, 4 idle): 6 slots, all working; 4 more active and 4 idle counted in the footer
     const lots = Array.from({ length: 14 }, (_, i) => ({ name: 'A' + i, species: i % 7, palette: i % 6,
       mood: i < 10 ? 'working' : 'resting', title: 't' + i, folder: 'f', remote: 'https://claude.ai/code/session_Lots' + String(i).padStart(4, '0') + 'z', background: false }));
     const big = await runWidget({ file: FILE, widgetFamily: 'large', keychain: new Map([['aiwatch.token', VALID_PAT]]), onRequest: route(makeFeed(NOW - 60, lots)) });
     const rows = big.setWidgetResult.stacks;
-    ok('ac widget large shows 12 agents in 3 rows of 4', rows.length === 3 && rows.every((r) => r.stacks.length === 4), rows.map((r) => r.stacks.length));
-    ok('ac widget large footer counts the 2 idle agents left out', big.addedTexts.some((t) => t.includes('2 idle')) && !big.addedTexts.some((t) => t.includes('more')), big.addedTexts);
+    ok('ac widget large shows 6 agents in 2 rows of 3', rows.length === 2 && rows.every((r) => r.stacks.length === 3), rows.map((r) => r.stacks.length));
+    ok('ac widget large footer counts agents left out', big.addedTexts.some((t) => t.includes('+4 more') && t.includes('4 idle')), big.addedTexts);
   }
 
   // More active agents than slots: needs-you first, then working, then done; idle never take a slot
