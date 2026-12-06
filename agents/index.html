@@ -27,6 +27,7 @@
       <div class="tools">
         <a href="../" class="navlink">AI Watch</a>
         <button id="refresh" type="button" class="iconbtn" aria-label="Refresh" hidden>↻</button>
+        <button id="settings-btn" type="button" class="iconbtn" aria-label="Settings">⚙︎</button>
       </div>
     </header>
 
@@ -42,10 +43,12 @@
       <div id="grid" class="agent-grid"></div>
     </div>
 
-    <section class="glass widget-box">
+    <dialog id="settings" class="glass" aria-labelledby="settings-title">
+      <h2 id="settings-title">Settings</h2>
       <button id="copy-widget" type="button">Copy widget script</button>
       <p id="copy-status" class="muted small" aria-live="polite">For the free Scriptable app: new script, paste, run once to add the token.</p>
-    </section>
+      <button id="close-settings" type="button" class="primary">Done</button>
+    </dialog>
   </main>
   <script src="../core.js" defer></script>
   <script src="sprites.js" defer></script>

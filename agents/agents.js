@@ -10,6 +10,9 @@
   const elStage = document.getElementById('stage');
   const elGrid = document.getElementById('grid');
   const elCopyWidget = document.getElementById('copy-widget');
+  const elSettingsBtn = document.getElementById('settings-btn');
+  const elSettings = document.getElementById('settings');
+  const elCloseSettings = document.getElementById('close-settings');
   const elCopyStatus = document.getElementById('copy-status');
 
   const isDemo = new URLSearchParams(window.location.search).get('demo') === '1';
@@ -305,6 +308,12 @@
   elRefresh.addEventListener('click', () => {
     doRefresh();
   });
+
+  // Settings (⚙): holds Copy widget script, as on the AI Watch page.
+  if (elSettingsBtn && elSettings && elCloseSettings) {
+    elSettingsBtn.addEventListener('click', () => elSettings.showModal());
+    elCloseSettings.addEventListener('click', () => elSettings.close());
+  }
 
   if (elCopyWidget && elCopyStatus) {
     elCopyWidget.addEventListener('click', () => {
