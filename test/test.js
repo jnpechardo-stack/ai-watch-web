@@ -609,6 +609,7 @@ async function runWidget(options) {
   }
 
   const sandbox = {
+    ...(options.device ? { Device: options.device } : {}),
     Keychain,
     FileManager,
     Request,
@@ -873,7 +874,7 @@ async function testAgentCornerWidget() {
   ok('ac widget cells centre sprite, name and status: each in a row with flexible space both sides',
     medCells.every((c) => c.stacks.length >= 3 &&
       c.stacks.every((r) => JSON.stringify(r.items) === '["flex","image","flex"]' || JSON.stringify(r.items) === '["flex","text","flex"]')) &&
-    medCells.every((c) => c.size && c.size.width === 68),
+    medCells.every((c) => c.size && c.size.width > 60 && c.size.height > 80),
     medCells.map((c) => c.stacks.map((r) => r.items)));
   {
     // One link per character, on its outer stack only: links nested inside each other do not
@@ -926,6 +927,30 @@ async function testAgentCornerWidget() {
   ok('ac widget large: 3 x 2 grid, active agents first, idle one fills a spare slot, short row padded to 3',
     lgRows.length === 2 && lgRows.every((r) => r.stacks.length === 3) && lgCells.length === 5 &&
     lgCells[4].texts[0].text === 'Clover', lgRows.map((r) => r.stacks.length));
+  ok('ac widget large: 3 touching cells per row fill the width, rows share the height, no gaps between them',
+    lgRows.every((r) => r.items.filter((i) => i === 'stack').length === 3 &&
+      JSON.stringify(r.items) === '["flex","stack","stack","stack","flex"]') &&
+    lgCells.every((c) => c.size && c.size.width >= 90 && c.size.height >= 120), lgRows.map((r) => r.items));
+  {
+    // Phone sizes: cells fit the content width and rows plus footer fit the widget height.
+    const REAL = { 375: [321, 324], 390: [338, 354], 430: [364, 382] };
+    for (const [sw, [ww, wh]] of Object.entries(REAL)) {
+      const r = await runWidget({ file: FILE, widgetFamily: 'large', device: { screenSize: () => ({ width: +sw, height: 844 }) },
+        keychain: new Map([['aiwatch.token', VALID_PAT]]), onRequest: route(makeFeed(NOW - 60, fiveAgents)) });
+      const cell = r.setWidgetResult.stacks[0].stacks[0].size;
+      ok('ac widget large fits a ' + sw + ' pt phone (' + ww + 'x' + wh + ')',
+        cell.width * 3 <= ww - 20 && cell.height * 2 + 24 + 18 <= wh, [cell.width, cell.height]);
+    }
+    for (const [name, dev] of [['landscape', { screenSize: () => ({ width: 844, height: 390 }) }],
+      ['iPad', { screenSize: () => ({ width: 1024, height: 1366 }) }], ['throwing', { screenSize: () => { throw new Error('x'); } }]]) {
+      const r = await runWidget({ file: FILE, widgetFamily: 'large', device: dev, keychain: new Map([['aiwatch.token', VALID_PAT]]),
+        onRequest: route(makeFeed(NOW - 60, fiveAgents)) });
+      const cell = r.setWidgetResult.stacks[0].stacks[0].size;
+      ok('ac widget large grid sizes stay phone-sized with Device ' + name, cell.width <= 104 && cell.height * 2 + 24 + 18 <= 382, [cell.width, cell.height]);
+    }
+  }
+  ok('ac widget footer row has a size and a near-invisible fill, so its whole strip is tappable',
+    lg.setWidgetResult.stacks[2].size.height > 0 && lg.setWidgetResult.stacks[2].backgroundColor.alpha === 0.01);
   ok('ac widget large: no widget-wide link; empty pad cell and footer open the Agents page',
     !lg.setWidgetResult.url && lgRows[1].stacks[2].url === 'https://jnpechardo-stack.github.io/ai-watch-web/agents/' &&
     lg.setWidgetResult.stacks[2].url === 'https://jnpechardo-stack.github.io/ai-watch-web/agents/' && lg.addedTexts.includes('Open Agent Corner ›'), lg.addedTexts);

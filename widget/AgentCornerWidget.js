@@ -235,19 +235,42 @@ function centredRow(col) {
   return row;
 }
 
+// Cell sizes for the grid, from the phone's screen width: home screen widgets are about 52-54 pt
+// narrower than the screen, minus the 10 pt side padding. Cells touch each other and fill
+// their share of the widget, so a tap anywhere in the grid lands on a link, not on Scriptable.
+function gridSize(family, cols) {
+  let screenW = 390;
+  try {
+    if (typeof Device !== 'undefined') {
+      const d = Device.screenSize();
+      screenW = Math.min(d.width, d.height) || 390; // portrait width even if read in landscape
+    }
+  } catch (e) { /* keep 390 */ }
+  screenW = Math.min(Math.max(screenW, 320), 430); // phones only: never size for an iPad or Mac
+  const widgetW = screenW - 54; // real widgets are 52-54 pt narrower than the screen
+  // Sizes are kept at or under the real widget size on every iPhone (e.g. 321 x 324 on a 375 pt
+  // phone, 338 x 354 on 390, 364 x 382 on 430), so nothing is clipped.
+  const widgetH = family === 'large' ? Math.min(widgetW, 352) : Math.round(widgetW * 0.45);
+  const rows = family === 'large' ? 2 : 1;
+  const FOOT = 24, PAD_V = 28; // padding 18 + slack so nothing is clipped
+  return { cell: Math.min(family === 'large' ? 104 : 80, Math.floor((widgetW - 20) / cols)),
+    rowH: Math.floor((widgetH - PAD_V - FOOT) / rows), foot: FOOT };
+}
+
 // One link per character, on its outer stack only. Links nested inside each other (cell, row,
 // sprite, text) do not work in a widget: the tap then falls through and opens Scriptable.
 function addAgentCell(parent, agent, sprites, opts) {
   const col = parent.addStack();
   col.layoutVertically();
   col.centerAlignContent();
-  if (opts.width) col.size = new Size(opts.width, 0);
+  if (opts.width) col.size = new Size(opts.width, opts.height || 0);
   if (agent.remote) {
     col.url = agent.remote;
     // A nearly invisible fill makes the whole cell count as the link, not just the drawn pixels.
     col.backgroundColor = new Color('#000000', 0.01);
   }
   const dim = opts.offline || !agent.remote;
+  col.addSpacer(); // centres the sprite, name and status vertically in a taller cell
   const line = (value, size, color, o) => {
     const r = centredRow(col);
     addText(r, value, size, color, o);
@@ -271,6 +294,7 @@ function addAgentCell(parent, agent, sprites, opts) {
   }
   const meta = MOOD_INFO[agent.mood] || MOOD_INFO.resting;
   line(meta.label, opts.statusSize, meta.color, { bold: agent.mood === 'waiting', dim, center: true });
+  col.addSpacer();
   return col;
 }
 
@@ -327,27 +351,28 @@ function build(family, result) {
   } else if (family === 'large') {
     // Up to 6 agents on a fixed 3 x 2 grid: sprite, name and status only.
     // Fixed cell widths, and empty cells pad a short row, so the columns line up.
-    const SLOTS = 6, COLS = 3, CELL = 96;
+    const SLOTS = 6, COLS = 3;
+    const g = gridSize('large', COLS);
     const shown = sorted.slice(0, SLOTS);
     extra = Math.max(0, sorted.length - SLOTS);
     for (let r = 0; r < shown.length; r += COLS) {
-      if (r > 0) w.addSpacer(18);
       const row = w.addStack();
+      row.addSpacer(); // only the left and right margins are left over
       const cells = shown.slice(r, r + COLS);
       for (let c = 0; c < COLS; c++) {
-        row.addSpacer();
-        if (cells[c]) addAgentCell(row, cells[c], result.sprites, { offline, imgSize: 60, nameSize: 13, statusSize: 11, width: CELL });
-        else { const pad = row.addStack(); pad.size = new Size(CELL, 0); pad.url = PAGE_URL; }
+        if (cells[c]) addAgentCell(row, cells[c], result.sprites, { offline, imgSize: 60, nameSize: 13, statusSize: 11, width: g.cell, height: g.rowH });
+        else { const pad = row.addStack(); pad.size = new Size(g.cell, g.rowH); pad.url = PAGE_URL; pad.backgroundColor = new Color('#000000', 0.01); }
       }
       row.addSpacer();
     }
   } else {
     const shown = sorted.slice(0, 4);
     extra = Math.max(0, sorted.length - 4);
+    const g = gridSize('medium', 4);
     const row = w.addStack();
+    row.addSpacer();
     for (const agent of shown) {
-      row.addSpacer();
-      addAgentCell(row, agent, result.sprites, { offline, imgSize: 40, nameSize: 11, statusSize: 9, showTitle: false, width: 68 });
+      addAgentCell(row, agent, result.sprites, { offline, imgSize: 40, nameSize: 11, statusSize: 9, showTitle: false, width: g.cell, height: g.rowH });
     }
     row.addSpacer();
   }
@@ -368,6 +393,9 @@ function build(family, result) {
   // The footer is the tap target for the full Agent Corner page.
   const row = w.addStack();
   row.url = PAGE_URL;
+  row.backgroundColor = new Color('#000000', 0.01);
+  row.size = new Size(0, gridSize(family, 1).foot);
+  row.centerAlignContent();
   row.addSpacer();
   addText(row, (foot ? foot + ' · ' : '') + 'Open Agent Corner ›', 9, MUTED, { center: true });
   row.addSpacer();
