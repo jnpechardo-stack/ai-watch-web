@@ -279,9 +279,11 @@ function build(family, result) {
   w.backgroundColor = BG;
   w.setPadding(10, 10, 8, 10);
   w.refreshAfterDate = new Date(Date.now() + 5 * 60 * 1000);
-  w.url = PAGE_URL;
+  // A link on the whole widget overrides the links on its parts in Scriptable, so it is set
+  // only where there are no characters to tap (and on small, which has one tap target).
 
   if (!result.data) {
+    w.url = PAGE_URL;
     w.addSpacer();
     addText(w, 'Agent Corner', 14, INK, { bold: true, center: true });
     w.addSpacer(4);
@@ -296,6 +298,7 @@ function build(family, result) {
   const offline = Math.max(0, Math.floor(now - result.data.published_at)) > STALE_AFTER;
 
   if (!sorted.length) {
+    w.url = PAGE_URL;
     w.addSpacer();
     addText(w, 'No Claude sessions open', 13, MUTED, { lines: 2, center: true });
     w.addSpacer();
@@ -308,7 +311,7 @@ function build(family, result) {
   if (family === 'small') {
     const first = sorted[0];
     extra = sorted.length - 1;
-    if (first.remote) w.url = first.remote;
+    w.url = first.remote || PAGE_URL;
     const dim = offline || !first.remote;
     const img = drawSprite(result.sprites, first.species, first.palette, first.mood, 3);
     if (img) {
@@ -334,7 +337,7 @@ function build(family, result) {
       for (let c = 0; c < COLS; c++) {
         row.addSpacer();
         if (cells[c]) addAgentCell(row, cells[c], result.sprites, { offline, imgSize: 60, nameSize: 13, statusSize: 11, width: CELL });
-        else row.addStack().size = new Size(CELL, 0);
+        else { const pad = row.addStack(); pad.size = new Size(CELL, 0); pad.url = PAGE_URL; }
       }
       row.addSpacer();
     }
@@ -351,16 +354,24 @@ function build(family, result) {
   w.addSpacer();
 
   // Large keeps only what needs attention: offline/problem, or agents that did not fit.
+  let foot;
   if (family === 'large') {
     const parts = [];
     if (offline || result.problem) parts.push(footerText(result.data, result.problem));
     if (extra > 0) parts.push('+' + extra + ' more');
-    if (parts.length) addText(w, parts.join(' · '), 9, MUTED, { center: true });
-    return w;
+    foot = parts.join(' · ');
+  } else {
+    foot = footerText(result.data, result.problem);
+    if (extra > 0) foot += ' · +' + extra + ' more';
   }
-  let foot = footerText(result.data, result.problem);
-  if (extra > 0) foot += ' · +' + extra + ' more';
-  addText(w, foot, 9, MUTED, { center: true });
+  if (family === 'small') { addText(w, foot, 9, MUTED, { center: true }); return w; }
+  // The footer is the tap target for the full Agent Corner page.
+  const row = w.addStack();
+  row.url = PAGE_URL;
+  row.addSpacer();
+  const t = addText(row, (foot ? foot + ' · ' : '') + 'Open Agent Corner ›', 9, MUTED, { center: true });
+  t.url = PAGE_URL;
+  row.addSpacer();
   return w;
 }
 

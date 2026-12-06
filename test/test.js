@@ -867,8 +867,8 @@ async function testAgentCornerWidget() {
     keychain: new Map([['aiwatch.token', VALID_PAT]]),
     onRequest: route(makeFeed(NOW - 180, fiveAgents)),
   });
-  ok('ac widget medium has 1 row with 4 agent stacks',
-    med.setWidgetResult.stacks.length === 1 && med.setWidgetResult.stacks[0].stacks.length === 4);
+  ok('ac widget medium has 1 row with 4 agent stacks, then the footer row',
+    med.setWidgetResult.stacks.length === 2 && med.setWidgetResult.stacks[0].stacks.length === 4);
   const medCells = cellsOf(med.setWidgetResult.stacks[0]);
   ok('ac widget cells centre sprite, name and status: each in a row with flexible space both sides',
     medCells.every((c) => c.stacks.length >= 3 &&
@@ -896,7 +896,14 @@ async function testAgentCornerWidget() {
   ok('ac widget medium no-remote stack dimmed to 45%',
     medCells[2].images[0].imageOpacity === 0.45 &&
     medCells[2].texts.every((t) => t.textOpacity === 0.45));
-  ok('ac widget medium background opens the Agents page', med.setWidgetResult.url === 'https://jnpechardo-stack.github.io/ai-watch-web/agents/');
+  {
+    // Scriptable lets a widget-wide link override its parts, so with characters shown there is none;
+    // the footer row (and its text) opens the Agents page instead.
+    const foot = med.setWidgetResult.stacks[1];
+    ok('ac widget medium has no widget-wide link; the footer opens the Agents page',
+      !med.setWidgetResult.url && foot.url === 'https://jnpechardo-stack.github.io/ai-watch-web/agents/' && foot.texts[0].url === 'https://jnpechardo-stack.github.io/ai-watch-web/agents/' &&
+      foot.texts[0].text.endsWith('Open Agent Corner ›'), [med.setWidgetResult.url, foot.url, foot.texts.map((t) => t.text)]);
+  }
   ok('ac widget medium: idle agent left out only for lack of room (+1 more), shows Updated 3m ago',
     !medCells.some((c) => c.texts[0].text === 'Clover') &&
     !med.addedTexts.some((t) => t.includes('idle')) &&
@@ -911,11 +918,14 @@ async function testAgentCornerWidget() {
     keychain: new Map([['aiwatch.token', VALID_PAT]]),
     onRequest: route(makeFeed(NOW - 180, fiveAgents)),
   });
-  const lgRows = lg.setWidgetResult.stacks;
+  const lgRows = lg.setWidgetResult.stacks.slice(0, -1); // last stack is the footer
   const lgCells = lgRows.flatMap(cellsOf).filter((c) => c.texts.length);
   ok('ac widget large: 3 x 2 grid, active agents first, idle one fills a spare slot, short row padded to 3',
     lgRows.length === 2 && lgRows.every((r) => r.stacks.length === 3) && lgCells.length === 5 &&
     lgCells[4].texts[0].text === 'Clover', lgRows.map((r) => r.stacks.length));
+  ok('ac widget large: no widget-wide link; empty pad cell and footer open the Agents page',
+    !lg.setWidgetResult.url && lgRows[1].stacks[2].url === 'https://jnpechardo-stack.github.io/ai-watch-web/agents/' &&
+    lg.setWidgetResult.stacks[2].url === 'https://jnpechardo-stack.github.io/ai-watch-web/agents/' && lg.addedTexts.includes('Open Agent Corner ›'), lg.addedTexts);
   ok('ac widget large: no titles, no Updated or idle text, per-stack urls',
     !lg.addedTexts.includes('Approve migration') && !lg.addedTexts.some((t) => /Updated|idle/.test(t)) &&
     lgCells[0].url === R_WAIT && !lgCells[2].url && lgCells[3].url === R_CHEER, lg.addedTexts);
@@ -924,9 +934,9 @@ async function testAgentCornerWidget() {
     const lots = Array.from({ length: 14 }, (_, i) => ({ name: 'A' + i, species: i % 7, palette: i % 6,
       mood: i < 10 ? 'working' : 'resting', title: 't' + i, folder: 'f', remote: 'https://claude.ai/code/session_Lots' + String(i).padStart(4, '0') + 'z', background: false }));
     const big = await runWidget({ file: FILE, widgetFamily: 'large', keychain: new Map([['aiwatch.token', VALID_PAT]]), onRequest: route(makeFeed(NOW - 60, lots)) });
-    const rows = big.setWidgetResult.stacks;
+    const rows = big.setWidgetResult.stacks.slice(0, -1);
     ok('ac widget large shows 6 agents in 2 rows of 3', rows.length === 2 && rows.every((r) => r.stacks.length === 3), rows.map((r) => r.stacks.length));
-    ok('ac widget large footer shows only agents left out', big.addedTexts.includes('+8 more'), big.addedTexts);
+    ok('ac widget large footer shows only agents left out', big.addedTexts.includes('+8 more · Open Agent Corner ›'), big.addedTexts);
   }
 
   // More active agents than slots: needs-you first, then working, then done; idle only fill spare slots
@@ -984,6 +994,7 @@ async function testAgentCornerWidget() {
   });
   ok('ac widget no sessions shows No Claude sessions open',
     none.addedTexts.includes('No Claude sessions open'), none.addedTexts);
+  ok('ac widget no sessions: whole widget opens the Agents page', none.setWidgetResult.url === 'https://jnpechardo-stack.github.io/ai-watch-web/agents/');
 
   // Stale feed (>7m) shows "Mac offline" and dims all characters to 45%
   const stale = await runWidget({
