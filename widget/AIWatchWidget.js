@@ -4,7 +4,8 @@
 
 // AI Watch widget for the free Scriptable app. Run it once inside Scriptable to save your token.
 // The token is kept in the iPhone keychain and sent only to api.github.com.
-// Widget parameter for the round lock screen widget: "claude" (default) or "gemini".
+// Widget parameter for the round lock screen widget: "claude" (default), "gemini" or "agy" (agy Claude/GPT).
+// Reset times: ↻ = reported, ≈ = likely (agy windows end early), "first use" = agy window not started.
 
 const URL_USAGE = 'https://api.github.com/repos/jnpechardo-stack/ai-watch-data/contents/usage.json';
 const KEY = 'aiwatch.token';
@@ -12,8 +13,11 @@ const files = FileManager.local();
 const CACHE = files.joinPath(files.documentsDirectory(), 'aiwatch-cache.json');
 const now = Math.floor(Date.now() / 1000);
 
-const INK = new Color('#F2F2F4'), SOFT = new Color('#A9ADB6');
-const COLORS = { claude5: '#E8957A', claude7: '#D97757', gemini5: '#4E8DF5', gemini7: '#A66BE8' };
+// Light or dark with the phone, same colours as the Agent Corner widget.
+const BG = Color.dynamic(new Color('#F2F2F7'), new Color('#000000'));
+const INK = Color.dynamic(new Color('#1B1D22'), new Color('#F3F5F8'));
+const SOFT = Color.dynamic(new Color('#6B7280'), new Color('#A9ADB6'));
+const COLORS = { claude5: '#E8957A', claude7: '#D97757', gemini5: '#4E8DF5', gemini7: '#A66BE8', other5: '#3FB8A9', other7: '#1F8F82' };
 
 // ---------- token and data ----------
 const isPlausible = (t) => typeof t === 'string' && /^[A-Za-z0-9_]{20,255}$/.test(t);
@@ -22,14 +26,14 @@ const clearCache = () => { if (files.fileExists(CACHE)) files.remove(CACHE); };
 
 const num = (v) => (typeof v === 'number' && Number.isFinite(v) ? v : null);
 const time = (v) => { const n = num(v); return n !== null && n > 0 && n < 1e11 ? n : null; };
-const win = (v) => (v && num(v.used_percentage) !== null ? { used_percentage: v.used_percentage, resets_at: time(v.resets_at) } : null);
+const win = (v) => (v && num(v.used_percentage) !== null ? { used_percentage: v.used_percentage, resets_at: time(v.resets_at), likely_resets_at: time(v.likely_resets_at) } : null);
 // Keeps only the numbers this widget draws.
 function sanitize(raw) {
   if (!raw || raw.schema !== 1) return null;
   const c = raw.claude || {}, a = raw.agy || {};
   return { schema: 1,
     claude: { saved_at: time(c.saved_at), five_hour: win(c.five_hour), seven_day: win(c.seven_day) },
-    agy: { saved_at: time(a.saved_at), gemini_5h: win(a.gemini_5h), gemini_7d: win(a.gemini_7d) } };
+    agy: { saved_at: time(a.saved_at), gemini_5h: win(a.gemini_5h), gemini_7d: win(a.gemini_7d), other_5h: win(a.other_5h), other_7d: win(a.other_7d) } };
 }
 function cached() {
   try { return files.fileExists(CACHE) ? sanitize(JSON.parse(files.readString(CACHE))) : null; } catch (e) { return null; }
@@ -58,25 +62,35 @@ async function load() {
 function meters(d) {
   const c = (d && d.claude) || {}, a = (d && d.agy) || {};
   return [['claude5', 'Claude 5h', 'C5', c.five_hour, c.saved_at], ['claude7', 'Claude 7d', 'C7', c.seven_day, c.saved_at],
-    ['gemini5', 'Gemini 5h', 'G5', a.gemini_5h, a.saved_at], ['gemini7', 'Gemini 7d', 'G7', a.gemini_7d, a.saved_at]]
+    ['gemini5', 'Gemini 5h', 'G5', a.gemini_5h, a.saved_at], ['gemini7', 'Gemini 7d', 'G7', a.gemini_7d, a.saved_at],
+    ['other5', 'agy C/G 5h', 'A5', a.other_5h, a.saved_at], ['other7', 'agy C/G 7d', 'A7', a.other_7d, a.saved_at]]
     .map(([id, title, short, w, asOf]) => {
       const passed = !!(w && w.resets_at && w.resets_at <= now);
       const percent = w && !passed ? Math.min(Math.max(w.used_percentage, 0), 100) : null;
-      return { id, title, short, percent, resetsAt: w && !passed ? w.resets_at : null, passed, stale: !asOf || now - asOf > 1800,
+      // agy: an unused window reports "now + window" (no real reset yet), and a started one
+      // has ended 3-5 days in, not at the reported 7; the Mac sends likely_resets_at.
+      const agy = !id.startsWith('claude');
+      const unused = agy && percent === 0;
+      const likely = agy && w && w.likely_resets_at && w.resets_at && w.likely_resets_at < w.resets_at ? w.likely_resets_at : null;
+      return { id, title, short, percent, resetsAt: w && !passed && !unused ? (likely || w.resets_at) : null, likely: !!likely, unused, passed, stale: !asOf || now - asOf > 1800,
         mark: percent >= 90 ? '● ' : percent >= 70 ? '▲ ' : '', shown: percent === null ? '–' : Math.round(percent) + '%' };
     });
 }
 // A clock time stays correct however late iOS refreshes the widget (a countdown would not).
 function resetText(m) {
   if (m.passed) return 'reset due';
+  if (m.unused) return 'first use';
   if (!m.resetsAt) return m.percent === 0 ? 'not started' : 'no data';
+  if (m.likely && m.resetsAt <= now) return '≈ due now';
   const f = new DateFormatter();
   f.dateFormat = m.resetsAt - now < 86400 ? 'HH:mm' : 'EEE HH:mm';
-  return '↻ ' + f.string(new Date(m.resetsAt * 1000));
+  return (m.likely ? '≈ ' : '↻ ') + f.string(new Date(m.resetsAt * 1000));
 }
 
 // ---------- drawing ----------
-function ring(m, size, color, label) {
+// Drawn images cannot follow light and dark mode, so home screen rings carry no text;
+// dial() puts the number on top as widget text. Lock screen rings (textColor given) keep it drawn.
+function ring(m, size, color, label, textColor) {
   const ctx = new DrawContext();
   ctx.size = new Size(size, size); ctx.opaque = false; ctx.respectScreenScale = true;
   const width = size * 0.11, r = (size - width) / 2, mid = size / 2;
@@ -95,7 +109,8 @@ function ring(m, size, color, label) {
     ctx.setFillColor(paint); // round ends
     for (const p of [dots[0], dots[dots.length - 1]]) ctx.fillEllipse(new Rect(p.x - width / 2, p.y - width / 2, width, width));
   }
-  ctx.setTextAlignedCenter(); ctx.setTextColor(new Color('#F2F2F4'));
+  if (!textColor) return ctx.getImage();
+  ctx.setTextAlignedCenter(); ctx.setTextColor(new Color(textColor));
   const font = size * (label ? 0.23 : 0.25);
   ctx.setFont(Font.semiboldRoundedSystemFont(font));
   ctx.drawTextInRect(m.percent === null ? '–' : String(Math.round(m.percent)), new Rect(0, mid - font * (label ? 0.95 : 0.62), size, font * 1.3));
@@ -111,6 +126,16 @@ function text(parent, value, size, color, bold) {
   t.textColor = color; t.lineLimit = 1; t.minimumScaleFactor = 0.6;
   return t;
 }
+function dial(parent, m, color, label, size) {
+  const s = parent.addStack(); s.size = new Size(size, size);
+  s.backgroundImage = ring(m, 180, color);
+  s.layoutVertically(); s.centerAlignContent(); s.addSpacer();
+  const n = text(s, m.percent === null ? '–' : String(Math.round(m.percent)), 0, INK);
+  n.font = Font.semiboldRoundedSystemFont(size * (label ? 0.23 : 0.25));
+  if (label) text(s, m.mark + label, 0, INK).font = Font.mediumSystemFont(size * 0.15);
+  s.addSpacer();
+  return s;
+}
 function image(parent, img, size) { const i = parent.addImage(img); i.imageSize = new Size(size, size); return i; }
 
 function footer(w, result, list) {
@@ -121,26 +146,24 @@ function footer(w, result, list) {
 function build(family, result) {
   const w = new ListWidget(), list = meters(result.data);
   w.refreshAfterDate = new Date(Date.now() + 15 * 60 * 1000);
-  const [c5, c7, g5, g7] = list;
+  const [c5, c7, g5, g7, o5, o7] = list;
   if (String(family).startsWith('accessory')) {
     w.addAccessoryWidgetBackground = family === 'accessoryCircular';
     if (!result.data) text(w, 'AI Watch', 12, Color.white(), true);
     else if (family === 'accessoryCircular') {
-      const m = String(args.widgetParameter || '').trim().toLowerCase() === 'gemini' ? g5 : c5;
-      image(w, ring(m, 120, '#FFFFFF', m.short), 58).centerAlignImage();
-    } else if (family === 'accessoryInline') text(w, `Claude ${c5.shown} · Gemini ${g5.shown}`, 12, Color.white());
+      const param = String(args.widgetParameter || '').trim().toLowerCase();
+      const m = param === 'gemini' ? g5 : param === 'agy' || param === 'other' ? o5 : c5;
+      image(w, ring(m, 120, '#FFFFFF', m.short, '#F2F2F4'), 58).centerAlignImage();
+    } else if (family === 'accessoryInline') text(w, `C ${c5.shown} · G ${g7.shown} · A ${o7.shown}`, 12, Color.white());
     else {
       text(w, `${c5.mark}Claude  ${c5.shown} · ${c7.shown}`, 13, Color.white(), true);
       text(w, `${g5.mark}Gemini  ${g5.shown} · ${g7.shown}`, 13, Color.white(), true);
-      text(w, result.problem || (c5.stale ? 'stale' : 'Claude 5h ' + resetText(c5)), 11, Color.white());
+      text(w, `${o5.mark}agy C/G  ${o5.shown} · ${o7.shown}`, 13, Color.white(), true);
+      if (result.problem || c5.stale) text(w, result.problem || 'stale', 11, Color.white());
     }
     return w;
   }
-  // Space black, like the Mac Pro.
-  const bg = new LinearGradient();
-  bg.colors = [new Color('#34363C'), new Color('#16171A'), new Color('#0B0C0E')];
-  bg.locations = [0, 0.45, 1]; bg.startPoint = new Point(0, 0); bg.endPoint = new Point(1, 1);
-  w.backgroundGradient = bg; w.setPadding(10, 10, 8, 10);
+  w.backgroundColor = BG; w.setPadding(10, 10, 8, 10);
   if (!result.data) {
     text(w, 'AI Watch', 15, INK, true); w.addSpacer(6);
     text(w, result.problem || 'No data yet', 11, SOFT).lineLimit = 3;
@@ -148,21 +171,21 @@ function build(family, result) {
   }
   w.addSpacer();
   if (family === 'small') {
-    for (const pair of [[c5, c7], [g5, g7]]) {
+    for (const pair of [[c5, c7], [g5, g7], [o5, o7]]) {
       const row = w.addStack(); row.addSpacer();
-      pair.forEach((m, i) => { if (i) row.addSpacer(10); image(row, ring(m, 180, COLORS[m.id], m.short), 60); });
-      row.addSpacer(); w.addSpacer(4);
+      pair.forEach((m, i) => { if (i) row.addSpacer(12); dial(row, m, COLORS[m.id], m.short, 40); });
+      row.addSpacer(); w.addSpacer(3);
     }
   } else {
     const row = w.addStack();
     for (const m of list) {
       row.addSpacer();
       const col = row.addStack(); col.layoutVertically(); col.centerAlignContent();
-      image(col, ring(m, 180, COLORS[m.id], null), 62);
+      dial(col, m, COLORS[m.id], null, 44);
       col.addSpacer(4);
       for (const [value, color, bold] of [[m.mark + m.title, INK, true], [resetText(m), SOFT, false]]) {
-        const line = col.addStack(); line.size = new Size(68, 0);
-        line.addSpacer(); text(line, value, 10, color, bold); line.addSpacer();
+        const line = col.addStack(); line.size = new Size(50, 0);
+        line.addSpacer(); text(line, value, 9, color, bold); line.addSpacer();
       }
     }
     row.addSpacer();

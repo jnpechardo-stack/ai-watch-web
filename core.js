@@ -12,7 +12,7 @@
   const num = (v) => (typeof v === 'number' && Number.isFinite(v) ? v : null);
   const time = (v) => { const n = num(v); return n !== null && n > 0 && n < 1e11 ? n : null; };
   const count = (v) => { const n = num(v); return n !== null && n >= 0 ? Math.floor(n) : 0; };
-  const win = (v) => { const o = obj(v), u = o && num(o.used_percentage); return o && u !== null ? { used_percentage: u, resets_at: time(o.resets_at) } : null; };
+  const win = (v) => { const o = obj(v), u = o && num(o.used_percentage); return o && u !== null ? { used_percentage: u, resets_at: time(o.resets_at), likely_resets_at: time(o.likely_resets_at) } : null; };
   const FAMILY = /^(gemini|claude|gpt)[a-z0-9._-]{0,60}$/;
   const models = (v) => (Array.isArray(v) ? v : []).slice(0, 40)
     .filter((m) => obj(m) && typeof m.family === 'string' && FAMILY.test(m.family))
@@ -153,13 +153,30 @@
     if (toLimit >= leftAtReading) return out('on track', 'ok');
     return out('limit in ' + duration(Math.max(toLimit - (now - readAt), 0)), toLimit / leftAtReading < 0.9 ? 'critical' : 'caution');
   }
+  // Reset time as weekday and 24-hour clock in the phone's time zone, e.g. "Tue 13:34".
+  const when = (t) => (t ? new Date(t * 1000).toLocaleString('en-GB', { weekday: 'short', hour: '2-digit', minute: '2-digit', hour12: false }).replace(',', '') : '');
+  // agy reports a reset 7 days after first use, but its windows have ended after 3-5 days;
+  // the Mac adds likely_resets_at (ai-usage/agy_window.py). Unused agy windows report
+  // "now + window", which moves on every reading, so there is no reset to show.
+  function resetInfo(provider, window_, length, now) {
+    if (!window_) return { countdown: 'no data', when: '', note: '', end: null, length };
+    if (!window_.resets_at && window_.used_percentage === 0) return { countdown: 'not started', when: '', note: '', end: null, length };
+    const agy = provider !== 'claude';
+    if (agy && window_.used_percentage === 0) return { countdown: 'starts on first use', when: '', note: '', end: null, length };
+    const likely = agy && window_.likely_resets_at && window_.resets_at && window_.likely_resets_at < window_.resets_at ? window_.likely_resets_at : null;
+    if (!likely) return { countdown: countdown(window_.resets_at, now), when: when(window_.resets_at), note: '', end: window_.resets_at, length };
+    return { countdown: likely <= now ? 'reset due any time' : 'likely in ' + duration(likely - now), when: when(likely),
+      note: 'agy says ' + when(window_.resets_at), end: likely, length: likely - (window_.resets_at - length) };
+  }
   // One entry per ring. `percent` is null when there is no reading or the stored one is past its reset.
   function meters(p, now) {
     const make = (id, provider, title, span, window_, length, asOf) => {
       const passed = !!(window_ && window_.resets_at && window_.resets_at <= now);
       const percent = window_ && !passed ? Math.min(Math.max(window_.used_percentage, 0), 100) : null;
+      const r = resetInfo(provider, window_, length, now);
+      const paceWindow = window_ && r.end ? { used_percentage: window_.used_percentage, resets_at: r.end } : null;
       return { id, provider, title, span, percent, level: percent === null ? 'ok' : usageLevel(percent),
-        countdown: window_ && !window_.resets_at && window_.used_percentage === 0 ? 'not started' : countdown(window_ && window_.resets_at, now), pace: pace(window_, length, asOf, now), stale: isStale(asOf, now), asOf };
+        countdown: r.countdown, when: r.when, note: r.note, pace: pace(paceWindow, r.length, asOf, now), stale: isStale(asOf, now), asOf };
     };
     const c = (p && p.claude) || {}, a = (p && p.agy) || {};
     return [
@@ -217,7 +234,7 @@
       m('claude-opus-5-5', 14, 393234, 145777), m('gpt-oss-120b', 21, 74223, 3996)];
     return sanitize({ schema: 1, published_at: now - 60,
       claude: { saved_at: now - 60, five_hour: w(34, 2.4 * 3600), seven_day: w(76, 2.5 * 86400) },
-      agy: { saved_at: now - 120, gemini_5h: w(93, 3 * 3600), gemini_7d: w(40, 4 * 86400), other_5h: w(12, 3 * 3600), other_7d: w(43, 3 * 86400) },
+      agy: { saved_at: now - 120, gemini_5h: w(93, 3 * 3600), gemini_7d: w(40, 4 * 86400), other_5h: w(12, 3 * 3600), other_7d: { used_percentage: 43, resets_at: now + 3 * 86400, likely_resets_at: now + 1.2 * 86400 } },
       models: { saved_at: now - 120, five_hour: list.slice(0, 3), seven_day: list } });
   }
 

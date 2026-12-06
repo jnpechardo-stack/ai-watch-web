@@ -18,7 +18,7 @@ the private repo `ai-watch-data`, uploaded by the Mac app, and each device reads
 1. Install Scriptable. In AI Watch → ⚙ → **Copy widget script**.
 2. In Scriptable tap **+**, paste, name it `AI Watch`, run it, and paste the token.
 3. Home screen: add a Scriptable widget (small or medium) → Edit Widget → Script: `AI Watch`.
-4. Lock screen: add a Scriptable widget the same way. For the round one, parameter `claude` or `gemini`.
+4. Lock screen: add a Scriptable widget the same way. For the round one, parameter `claude`, `gemini` or `agy` (agy Claude/GPT).
 
 iOS decides when widgets refresh (15 minutes is a request), so widgets show reset **clock times**.
 To update the widget after a change here, copy the script again and paste it over the old one.

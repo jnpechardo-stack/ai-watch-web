@@ -156,7 +156,7 @@
       class: 'ring-svg',
       viewBox: '0 0 120 120',
       role: 'img',
-      'aria-label': `${meter.title} ${meter.span}: ${ariaPct}, ${meter.countdown}`,
+      'aria-label': `${meter.title} ${meter.span}: ${ariaPct}, ${resetText(meter)}${meter.note ? ', ' + meter.note : ''}`,
     });
 
     let gradId = null;
@@ -225,7 +225,8 @@
     if (meter.stale) labelRow.appendChild(h('span', 'badge stale-tag', 'stale'));
     wrap.appendChild(labelRow);
 
-    wrap.appendChild(h('div', 'ring-meta', meter.countdown));
+    wrap.appendChild(h('div', 'ring-meta', resetText(meter)));
+    if (meter.note) wrap.appendChild(h('div', 'ring-meta note', meter.note));
 
     const paceStr = formatPaceText(meter.pace);
     if (paceStr) {
@@ -233,6 +234,11 @@
     }
 
     return wrap;
+  }
+
+  // "resets 2d 3h · Tue 13:34": countdown plus the reset as a day and time.
+  function resetText(meter) {
+    return meter.when ? `${meter.countdown} · ${meter.when}` : meter.countdown;
   }
 
   function buildProviderCard(provider, title, subtitle, pair) {
@@ -273,7 +279,7 @@
       row.appendChild(track);
 
       const sub = h('div', 'pool-sub');
-      sub.appendChild(h('span', null, m.countdown));
+      sub.appendChild(h('span', null, resetText(m) + (m.note ? ' (' + m.note + ')' : '')));
       const paceStr = formatPaceText(m.pace);
       if (paceStr) {
         sub.appendChild(h('span', 'pace ' + m.pace.level, paceStr));

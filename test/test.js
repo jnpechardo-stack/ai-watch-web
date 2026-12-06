@@ -663,6 +663,20 @@ async function testWidget() {
     ok(`widget family ${fam} calls setWidget & complete`, res && res.setWidgetCalls === 1 && res.completeCalls === 1);
   }
 
+  // agy reset times: likely (≈), unused (first use), all three pools drawn
+  const resets = await runWidget({
+    widgetFamily: 'medium',
+    keychain: new Map([['aiwatch.token', VALID_PAT]]),
+    onRequest: async (req) => { req.response = { statusCode: 200 }; return sampleBody({ agy: { saved_at: NOW - 60,
+      gemini_5h: { used_percentage: 0, resets_at: NOW + 5 * 3600 }, gemini_7d: { used_percentage: 0, resets_at: NOW + 7 * 86400 },
+      other_5h: { used_percentage: 10, resets_at: NOW + 3600 }, other_7d: { used_percentage: 60, resets_at: NOW + 3 * 86400, likely_resets_at: NOW + 86400 + 600 } } }); },
+  });
+  const rt = resets.addedTexts;
+  ok('widget shows agy Claude/GPT rings', rt.some((t) => t.includes('agy C/G 7d')) && rt.some((t) => t.includes('agy C/G 5h')), rt);
+  ok('widget unused agy window says first use', rt.filter((t) => t === 'first use').length === 2, rt);
+  ok('widget agy likely reset marked ≈', rt.some((t) => t.startsWith('≈ ')), rt);
+  ok('widget Claude reset marked ↻', rt.some((t) => t.startsWith('↻ ')), rt);
+
   // No token
   const noTok = await runWidget({ widgetFamily: 'small' });
   ok('widget no token makes no request', noTok.requests.length === 0);
@@ -689,7 +703,7 @@ async function testWidget() {
     !wCacheStr.includes(VALID_PAT) &&
     hasOnlyKeys(wCacheObj, ['schema', 'claude', 'agy']) &&
     hasOnlyKeys(wCacheObj.claude, ['saved_at', 'five_hour', 'seven_day']) &&
-    hasOnlyKeys(wCacheObj.agy, ['saved_at', 'gemini_5h', 'gemini_7d']));
+    hasOnlyKeys(wCacheObj.agy, ['saved_at', 'gemini_5h', 'gemini_7d', 'other_5h', 'other_7d']));
   ok('widget text excludes token',
     !withTok.addedTexts.some((t) => t.includes(VALID_PAT)) && !withTok.drawnTexts.some((t) => t.includes(VALID_PAT)));
   ok('widget console never receives token', !JSON.stringify(withTok.consoleCalls).includes(VALID_PAT));
@@ -714,7 +728,7 @@ async function testWidget() {
     files: new Map([[CACHE_PATH, savedCache]]),
     onRequest: async () => { throw new Error('offline'); },
   });
-  ok('widget thrown request draws saved numbers (medium)', thrownMed.drawnTexts.includes('42') && thrownMed.drawnTexts.includes('33'), thrownMed.drawnTexts);
+  ok('widget thrown request draws saved numbers (medium)', thrownMed.addedTexts.includes('42') && thrownMed.addedTexts.includes('33'), thrownMed.addedTexts);
   const thrownRect = await runWidget({
     widgetFamily: 'accessoryRectangular',
     keychain: new Map([['aiwatch.token', VALID_PAT]]),
@@ -1006,7 +1020,22 @@ async function testNotStarted() {
   const p = core.sanitize({ schema: 1, published_at: 1700000000, agy: { saved_at: 1700000000, other_5h: { used_percentage: 0, resets_at: 0 } } });
   const m = core.meters(p, 1700000000).find((x) => x.id === 'other5');
   ok('meters: a window that has not begun says so', m.percent === 0 && m.countdown === 'not started', m);
-}
+
+  {
+    const T = 1700000000, D = 86400;
+    const w = (u, r, l) => ({ used_percentage: u, resets_at: r, likely_resets_at: l });
+    const pl = { schema: 1, published_at: T, claude: { saved_at: T, five_hour: null, seven_day: w(40, T + 2 * D, T + D) },
+      agy: { saved_at: T, gemini_5h: w(0, T + 5 * 3600), gemini_7d: w(0, T + 7 * D),
+        other_5h: w(10, T + 3600), other_7d: w(60, T + 4 * D, T + D) } };
+    const by = Object.fromEntries(core.meters(core.sanitize(pl), T).map((x) => [x.id, x]));
+    ok('reset: unused agy window says starts on first use', by.gemini7.countdown === 'starts on first use' && by.gemini7.when === '' && by.gemini5.countdown === 'starts on first use', by.gemini7);
+    ok('reset: agy likely reset shown with what agy says', by.other7.countdown === 'likely in 1d 0h' && by.other7.note.startsWith('agy says ') && by.other7.when !== '', by.other7);
+    ok('reset: Claude ignores likely_resets_at', by.claude7.countdown === 'resets 2d 0h' && by.claude7.note === '' && /^[A-Z][a-z]{2} \d\d:\d\d$/.test(by.claude7.when), by.claude7);
+    ok('reset: agy without likely uses reported', by.other5.countdown === 'resets 1h 0m' && by.other5.note === '', by.other5);
+    const past = core.meters(core.sanitize(pl), T + D + 60).find((x) => x.id === 'other7');
+    ok('reset: past likely reset says due any time', past.countdown === 'reset due any time' && past.percent === 60, past);
+    ok('reset: pace measured against likely window', by.other7.pace.text.startsWith('limit in') || by.other7.pace.text === 'on track', by.other7.pace);
+  }}
 
 async function testBadJson() {
   const src = fs.readFileSync(path.join(ROOT, 'widget', 'AIWatchWidget.js'), 'utf8');
