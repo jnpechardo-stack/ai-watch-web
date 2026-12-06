@@ -4,6 +4,7 @@
 
 // AI Watch widget for the free Scriptable app. Run it once inside Scriptable to save your token.
 // The token is kept in the iPhone keychain and sent only to api.github.com.
+// Home screen sizes: small and medium show the three 5h rings; large shows all six (5h and 7d).
 // Widget parameter for the round lock screen widget: "claude" (default), "gemini" or "agy" (agy Claude/GPT).
 // Reset times: ↻ = reported, ≈ = likely (agy windows end early), "first use" = agy window not started.
 
@@ -17,6 +18,7 @@ const now = Math.floor(Date.now() / 1000);
 const BG = Color.dynamic(new Color('#F2F2F7'), new Color('#000000'));
 const INK = Color.dynamic(new Color('#1B1D22'), new Color('#F3F5F8'));
 const SOFT = Color.dynamic(new Color('#6B7280'), new Color('#A9ADB6'));
+const APP_URL = 'https://jnpechardo-stack.github.io/ai-watch-web/';
 const COLORS = { claude5: '#E8957A', claude7: '#D97757', gemini5: '#4E8DF5', gemini7: '#A66BE8', other5: '#3FB8A9', other7: '#1F8F82' };
 
 // ---------- token and data ----------
@@ -70,10 +72,14 @@ function meters(d) {
       // agy: an unused window reports "now + window" (no real reset yet), and a started one
       // has ended 3-5 days in, not at the reported 7; the Mac sends likely_resets_at.
       const agy = !id.startsWith('claude');
-      const unused = agy && percent === 0;
+      // agy prints remaining percent rounded down, so an unused window can arrive as 1% used;
+      // a reset exactly one window after the reading is the reliable sign.
+      const length = title.endsWith('5h') ? 5 * 3600 : 7 * 86400;
+      const unused = agy && percent !== null && (percent === 0 || !!(w.resets_at && asOf && Math.abs(w.resets_at - asOf - length) <= 120));
+      const num = percent === null ? '–' : agy && percent > 0 && percent <= 1 ? '<1' : String(Math.round(percent));
       const likely = agy && w && w.likely_resets_at && w.resets_at && w.likely_resets_at < w.resets_at ? w.likely_resets_at : null;
       return { id, title, short, span: title.slice(-2), percent, resetsAt: w && !passed && !unused ? (likely || w.resets_at) : null, likely: !!likely, unused, passed, stale: !asOf || now - asOf > 1800,
-        mark: percent >= 90 ? '● ' : percent >= 70 ? '▲ ' : '', shown: percent === null ? '–' : Math.round(percent) + '%' };
+        mark: percent >= 90 ? '● ' : percent >= 70 ? '▲ ' : '', num, shown: percent === null ? '–' : num + '%' };
     });
 }
 // A clock time stays correct however late iOS refreshes the widget (a countdown would not).
@@ -138,7 +144,7 @@ function dial(parent, m, color, label, size) {
   const s = parent.addStack(); s.size = new Size(size, size);
   s.backgroundImage = ring(m, 180, color);
   s.layoutVertically(); s.addSpacer();
-  centred(s, m.percent === null ? '–' : String(Math.round(m.percent)), Font.semiboldRoundedSystemFont(size * (label ? 0.27 : 0.3)), INK);
+  centred(s, m.num, Font.semiboldRoundedSystemFont(size * (label ? 0.27 : 0.3)), INK);
   if (label) centred(s, m.mark + label, Font.mediumSystemFont(size * 0.18), INK);
   s.addSpacer();
   return s;
@@ -176,33 +182,47 @@ function build(family, result) {
     text(w, result.problem || 'No data yet', 11, SOFT).lineLimit = 3;
     return w;
   }
+  w.url = APP_URL;
+  if (family === 'large') return buildLarge(w, result, list);
   w.addSpacer();
-  if (family === 'small') {
-    for (const pair of [[c5, c7], [g5, g7], [o5, o7]]) {
-      const row = w.addStack(); row.addSpacer();
-      pair.forEach((m, i) => { if (i) row.addSpacer(12); dial(row, m, COLORS[m.id], m.short, 40); });
-      row.addSpacer(); w.addSpacer(3);
-    }
-  } else {
-    // Three groups (Claude, Gemini, agy Claude/GPT), each a 5h and a 7d ring with its reset below.
-    const row = w.addStack(); row.centerAlignContent();
-    for (const [name, pair] of [['Claude', [c5, c7]], ['Gemini', [g5, g7]], ['agy C/G', [o5, o7]]]) {
-      row.addSpacer();
-      const group = row.addStack(); group.layoutVertically();
-      const head = group.addStack(); head.size = new Size(100, 0);
-      head.addSpacer(); text(head, name, 11, INK, true); head.addSpacer();
-      group.addSpacer(4);
-      const pairRow = group.addStack();
-      pair.forEach((m, i) => {
-        if (i) pairRow.addSpacer(4);
-        const col = pairRow.addStack(); col.layoutVertically(); col.size = new Size(48, 0);
-        const ringRow = col.addStack(); ringRow.addSpacer(); dial(ringRow, m, COLORS[m.id], m.span, 44); ringRow.addSpacer();
-        col.addSpacer(3);
-        centred(col, resetText(m, true), Font.systemFont(9), SOFT);
-      });
-    }
+  // Home screen: only the three 5h rings. The 7-day rings are in the app; tapping the widget opens it.
+  w.url = APP_URL;
+  const small = family === 'small', size = small ? 44 : 66, colWidth = small ? 46 : 84;
+  const row = w.addStack(); row.centerAlignContent();
+  for (const [name, m] of [['Claude', c5], ['Gemini', g5], ['agy C/G', o5]]) {
     row.addSpacer();
+    const col = row.addStack(); col.layoutVertically(); col.size = new Size(colWidth, 0);
+    const ringRow = col.addStack(); ringRow.addSpacer(); dial(ringRow, m, COLORS[m.id], null, size); ringRow.addSpacer();
+    col.addSpacer(4);
+    centred(col, name, small ? Font.semiboldSystemFont(9) : Font.semiboldSystemFont(11), INK);
+    centred(col, resetText(m, true), Font.systemFont(small ? 8 : 10), SOFT);
   }
+  row.addSpacer();
+  w.addSpacer();
+  footer(w, result, list);
+  return w;
+}
+
+// Large: all six rings. One column per pool (Claude, Gemini, agy Claude/GPT), 5h above 7d,
+// each ring with its reset time below.
+function buildLarge(w, result, list) {
+  const [c5, c7, g5, g7, o5, o7] = list;
+  w.setPadding(14, 8, 10, 8);
+  text(w, 'AI Watch', 13, INK, true).centerAlignText();
+  w.addSpacer();
+  const row = w.addStack(); row.topAlignContent();
+  for (const [name, pair] of [['Claude', [c5, c7]], ['Gemini', [g5, g7]], ['agy C/G', [o5, o7]]]) {
+    row.addSpacer();
+    const col = row.addStack(); col.layoutVertically(); col.size = new Size(98, 0);
+    centred(col, name, Font.semiboldSystemFont(13), INK);
+    pair.forEach((m) => {
+      col.addSpacer(8);
+      const ringRow = col.addStack(); ringRow.addSpacer(); dial(ringRow, m, COLORS[m.id], m.span, 74); ringRow.addSpacer();
+      col.addSpacer(4);
+      centred(col, resetText(m, true), Font.systemFont(11), SOFT);
+    });
+  }
+  row.addSpacer();
   w.addSpacer();
   footer(w, result, list);
   return w;
@@ -230,6 +250,7 @@ async function menu() {
   const a = new Alert();
   a.title = 'AI Watch';
   const choices = [['Preview small', 'small', 'presentSmall'], ['Preview medium', 'medium', 'presentMedium'],
+    ['Preview large', 'large', 'presentLarge'],
     ['Preview lock screen', 'accessoryRectangular', 'presentAccessoryRectangular']];
   for (const c of choices) a.addAction(c[0]);
   a.addAction('Replace token'); a.addDestructiveAction('Remove token'); a.addCancelAction('Close');

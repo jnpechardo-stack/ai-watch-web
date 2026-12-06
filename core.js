@@ -158,11 +158,23 @@
   // agy reports a reset 7 days after first use, but its windows have ended after 3-5 days;
   // the Mac adds likely_resets_at (ai-usage/agy_window.py). Unused agy windows report
   // "now + window", which moves on every reading, so there is no reset to show.
-  function resetInfo(provider, window_, length, now) {
+  // agy prints remaining percent rounded down (99.9% left prints as 99%), so an unused window
+  // can arrive as 1% used; a reset exactly one window after the reading is the reliable sign.
+  function agyUnused(window_, length, asOf) {
+    if (window_.used_percentage <= 0) return true;
+    return !!(window_.resets_at && asOf && Math.abs(window_.resets_at - asOf - length) <= 120);
+  }
+  // Percent text; agy's rounded-down reading of 1% means "above 0, up to 1".
+  function percentText(provider, percent) {
+    if (percent === null) return '–';
+    if (provider !== 'claude' && percent > 0 && percent <= 1) return '<1%';
+    return Math.round(percent) + '%';
+  }
+  function resetInfo(provider, window_, length, now, asOf) {
     if (!window_) return { countdown: 'no data', when: '', note: '', end: null, length };
     if (!window_.resets_at && window_.used_percentage === 0) return { countdown: 'not started', when: '', note: '', end: null, length };
     const agy = provider !== 'claude';
-    if (agy && window_.used_percentage === 0) return { countdown: 'starts on first use', when: '', note: '', end: null, length };
+    if (agy && agyUnused(window_, length, asOf)) return { countdown: 'starts on first use', when: '', note: '', end: null, length };
     const likely = agy && window_.likely_resets_at && window_.resets_at && window_.likely_resets_at < window_.resets_at ? window_.likely_resets_at : null;
     if (!likely) return { countdown: countdown(window_.resets_at, now), when: when(window_.resets_at), note: '', end: window_.resets_at, length };
     return { countdown: likely <= now ? 'reset due any time' : 'likely in ' + duration(likely - now), when: when(likely),
@@ -173,9 +185,9 @@
     const make = (id, provider, title, span, window_, length, asOf) => {
       const passed = !!(window_ && window_.resets_at && window_.resets_at <= now);
       const percent = window_ && !passed ? Math.min(Math.max(window_.used_percentage, 0), 100) : null;
-      const r = resetInfo(provider, window_, length, now);
+      const r = resetInfo(provider, window_, length, now, asOf);
       const paceWindow = window_ && r.end ? { used_percentage: window_.used_percentage, resets_at: r.end } : null;
-      return { id, provider, title, span, percent, level: percent === null ? 'ok' : usageLevel(percent),
+      return { id, provider, title, span, percent, shown: percentText(provider, percent), level: percent === null ? 'ok' : usageLevel(percent),
         countdown: r.countdown, when: r.when, note: r.note, pace: pace(paceWindow, r.length, asOf, now), stale: isStale(asOf, now), asOf };
     };
     const c = (p && p.claude) || {}, a = (p && p.agy) || {};

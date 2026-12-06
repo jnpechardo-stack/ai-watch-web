@@ -444,6 +444,19 @@ a:focus-visible {
   color: var(--claude-accent);
 }
 
+.provider.other {
+  background-image: radial-gradient(circle at 12% 0%, rgba(63, 184, 169, 0.16), transparent 62%);
+}
+
+.provider.other .provider-mark {
+  color: #3fb8a9;
+}
+
+/* Three pools on two columns: the third card spans the row. */
+.provider.other {
+  grid-column: 1 / -1;
+}
+
 .provider.gemini {
   background-image:
     radial-gradient(circle at 10% 0%, var(--gemini-glow), transparent 58%),
@@ -519,6 +532,15 @@ a:focus-visible {
 
 .arc.claude7 {
   stroke: #d97757;
+}
+
+/* agy Claude/GPT pool: same teal as the widget */
+.arc.other5 {
+  stroke: #3fb8a9;
+}
+
+.arc.other7 {
+  stroke: #1f8f82;
 }
 
 .g1 {

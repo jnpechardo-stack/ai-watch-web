@@ -523,6 +523,7 @@ async function runWidget(options) {
       images: [],
       layoutVertically() {},
       centerAlignContent() {},
+      topAlignContent() {},
       addSpacer() {},
       addStack() { const child = makeStack(); s.stacks.push(child); return child; },
       addImage(img) { return makeImage(img, s); },
@@ -673,10 +674,27 @@ async function testWidget() {
   });
   const rt = resets.addedTexts;
   ok('widget medium groups Claude, Gemini and agy C/G', ['Claude', 'Gemini', 'agy C/G'].every((g) => rt.includes(g)), rt);
-  ok('widget rings carry 5h and 7d labels', rt.filter((t) => /(5h|7d)$/.test(t)).length === 6, rt);
-  ok('widget unused agy window says first use', rt.filter((t) => t === 'first use').length === 2, rt);
-  ok('widget agy likely reset marked ≈', rt.filter((t) => t.startsWith('≈')).length === 1, rt);
+  ok('widget home rings are 5h only: no 7d text or ring', !rt.some((x) => /7d$/.test(x)) && resets.setWidgetResult.stacks[0].stacks.length === 3, rt);
+  ok('widget unused agy 5h window says first use', rt.filter((x) => x === 'first use').length === 1, rt);
+  ok('widget 5h reset is a plain time, not marked ≈', rt.filter((x) => x.startsWith('≈')).length === 0, rt);
+  ok('widget tap opens the app', resets.setWidgetResult.url === 'https://jnpechardo-stack.github.io/ai-watch-web/', resets.setWidgetResult.url);
   ok('widget reported resets have no marker in medium', rt.some((t) => /^(\w{3} )?\d\d:\d\d$/.test(t)), rt);
+
+  // Large: all six rings; agy rounding (1% -> <1) and an unused window detected by its reset time
+  const large = await runWidget({
+    widgetFamily: 'large',
+    keychain: new Map([['aiwatch.token', VALID_PAT]]),
+    onRequest: async (req) => { req.response = { statusCode: 200 }; return sampleBody({ agy: { saved_at: NOW - 60,
+      gemini_5h: { used_percentage: 1, resets_at: NOW + 4 * 3600 }, gemini_7d: { used_percentage: 1, resets_at: NOW - 60 + 7 * 86400 },
+      other_5h: { used_percentage: 0, resets_at: null }, other_7d: { used_percentage: 68, resets_at: NOW + 4 * 86400, likely_resets_at: NOW + 86400 } } }); },
+  });
+  const lt = large.addedTexts;
+  ok('widget large shows 5h and 7d for every pool', ['5h', '7d'].every((s) => lt.filter((x) => x.endsWith(s)).length === 3), lt);
+  ok('widget large groups Claude, Gemini and agy C/G', ['Claude', 'Gemini', 'agy C/G'].every((g) => lt.includes(g)), lt);
+  ok('widget agy 1% reads as <1', lt.filter((x) => x === '<1').length === 2, lt);
+  ok('widget agy window resetting exactly 7d after reading says first use', lt.filter((x) => x === 'first use').length === 2, lt);
+  ok('widget large marks the likely agy reset with ≈', lt.some((x) => x.startsWith('≈')), lt);
+  ok('widget large keeps Claude percent whole', lt.includes('42') && lt.includes('75'), lt);
 
   // No token
   const noTok = await runWidget({ widgetFamily: 'small' });
@@ -1036,6 +1054,17 @@ async function testNotStarted() {
     const past = core.meters(core.sanitize(pl), T + D + 60).find((x) => x.id === 'other7');
     ok('reset: past likely reset says due any time', past.countdown === 'reset due any time' && past.percent === 60, past);
     ok('reset: pace measured against likely window', by.other7.pace.text.startsWith('limit in') || by.other7.pace.text === 'on track', by.other7.pace);
+  }
+  {
+    // agy prints remaining rounded down: 1% used may be ~0.1%; reset = reading + window means unused
+    const T = 1700000000, D = 86400;
+    const pl = { schema: 1, published_at: T, claude: { saved_at: T, five_hour: { used_percentage: 1, resets_at: T + 3600 } },
+      agy: { saved_at: T, gemini_7d: { used_percentage: 1, resets_at: T + 7 * D }, gemini_5h: { used_percentage: 1, resets_at: T + 3600 } } };
+    const by = Object.fromEntries(core.meters(core.sanitize(pl), T + 30).map((x) => [x.id, x]));
+    ok('rounding: agy 1% shows <1%', by.gemini7.shown === '<1%' && by.gemini5.shown === '<1%', [by.gemini7.shown, by.gemini5.shown]);
+    ok('rounding: Claude 1% stays 1%', by.claude5.shown === '1%', by.claude5.shown);
+    ok('unused: agy reset exactly 7d after reading says starts on first use', by.gemini7.countdown === 'starts on first use', by.gemini7);
+    ok('unused: agy 1% with an earlier reset has started', by.gemini5.countdown.startsWith('resets'), by.gemini5);
   }}
 
 async function testBadJson() {

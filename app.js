@@ -15,7 +15,6 @@
   const elCancelSetup = document.getElementById('cancel-setup');
   const elDash = document.getElementById('dash');
   const elMeters = document.getElementById('meters');
-  const elPool = document.getElementById('pool');
   const elPoolBody = document.getElementById('pool-body');
   const elModels = document.getElementById('models');
   const elModelsBody = document.getElementById('models-body');
@@ -127,6 +126,11 @@
           'stroke-linecap': 'round',
         }));
       }
+    } else if (provider === 'other') {
+      // Two linked rings: the agy pool that serves Claude and GPT models.
+      for (const cx of [9, 15]) {
+        svg.appendChild(svgEl('circle', { cx, cy: 12, r: 6, fill: 'none', stroke: 'currentColor', 'stroke-width': '2.3' }));
+      }
     } else {
       const defs = svgEl('defs');
       const grad = svgEl('linearGradient', { id: 'mark-gemini', x1: '0%', y1: '0%', x2: '100%', y2: '100%' });
@@ -149,8 +153,8 @@
     const cx = 60;
     const cy = 60;
     const circ = 2 * Math.PI * r;
-    const pctText = meter.percent !== null ? Math.round(meter.percent) + '%' : '–';
-    const ariaPct = meter.percent !== null ? Math.round(meter.percent) + '%' : 'no data';
+    const pctText = meter.shown;
+    const ariaPct = meter.percent !== null ? meter.shown.replace('<', 'under ') : 'no data';
 
     const svg = svgEl('svg', {
       class: 'ring-svg',
@@ -259,37 +263,6 @@
     return card;
   }
 
-  function renderPool(otherMeters) {
-    const rows = otherMeters.map((m) => {
-      const row = h('div', m.stale ? 'pool-row stale' : 'pool-row');
-      const top = h('div', 'pool-top');
-      const left = h('div', 'pool-left');
-      left.appendChild(h('span', null, spanLabel(m.span)));
-      const badge = makeBadge(m.level);
-      if (badge) left.appendChild(badge);
-      if (m.stale) left.appendChild(h('span', 'badge stale-tag', 'stale'));
-      top.appendChild(left);
-      top.appendChild(h('span', 'pool-pct', m.percent !== null ? Math.round(m.percent) + '%' : '–'));
-      row.appendChild(top);
-
-      const track = h('div', 'track');
-      const fill = h('div', 'fill pool');
-      fill.style.width = (m.percent !== null ? m.percent : 0).toFixed(2) + '%';
-      track.appendChild(fill);
-      row.appendChild(track);
-
-      const sub = h('div', 'pool-sub');
-      sub.appendChild(h('span', null, resetText(m) + (m.note ? ' (' + m.note + ')' : '')));
-      const paceStr = formatPaceText(m.pace);
-      if (paceStr) {
-        sub.appendChild(h('span', 'pace ' + m.pace.level, paceStr));
-      }
-      row.appendChild(sub);
-      return row;
-    });
-    elPoolBody.replaceChildren(...rows);
-  }
-
   function renderModels(payload) {
     const groups = AW.modelGroups(payload, currentWindow);
     if (!groups.length) {
@@ -384,9 +357,7 @@
 
   function render() {
     if (!currentPayload) {
-      elPool.hidden = true;
       elModels.hidden = true;
-      elPoolBody.replaceChildren();
       elModelsBody.replaceChildren();
       elUpdated.textContent = '';
       elAsof.textContent = '';
@@ -395,7 +366,6 @@
     }
 
     const t = now();
-    elPool.hidden = false;
     elModels.hidden = false;
 
     const list = AW.meters(currentPayload, t);
@@ -403,10 +373,10 @@
 
     elMeters.replaceChildren(
       buildProviderCard('claude', 'Claude', 'Claude Pro', [byId.claude5, byId.claude7]),
-      buildProviderCard('gemini', 'Gemini', 'agy quota', [byId.gemini5, byId.gemini7])
+      buildProviderCard('gemini', 'Gemini', 'agy quota', [byId.gemini5, byId.gemini7]),
+      buildProviderCard('other', 'agy C/G', 'Claude and GPT through agy', [byId.other5, byId.other7])
     );
 
-    renderPool([byId.other5, byId.other7]);
     renderModels(currentPayload);
     renderTimestamps(currentPayload, t);
   }
