@@ -72,19 +72,20 @@ function meters(d) {
       const agy = !id.startsWith('claude');
       const unused = agy && percent === 0;
       const likely = agy && w && w.likely_resets_at && w.resets_at && w.likely_resets_at < w.resets_at ? w.likely_resets_at : null;
-      return { id, title, short, percent, resetsAt: w && !passed && !unused ? (likely || w.resets_at) : null, likely: !!likely, unused, passed, stale: !asOf || now - asOf > 1800,
+      return { id, title, short, span: title.slice(-2), percent, resetsAt: w && !passed && !unused ? (likely || w.resets_at) : null, likely: !!likely, unused, passed, stale: !asOf || now - asOf > 1800,
         mark: percent >= 90 ? '● ' : percent >= 70 ? '▲ ' : '', shown: percent === null ? '–' : Math.round(percent) + '%' };
     });
 }
 // A clock time stays correct however late iOS refreshes the widget (a countdown would not).
-function resetText(m) {
+function resetText(m, compact) {
   if (m.passed) return 'reset due';
   if (m.unused) return 'first use';
   if (!m.resetsAt) return m.percent === 0 ? 'not started' : 'no data';
   if (m.likely && m.resetsAt <= now) return '≈ due now';
   const f = new DateFormatter();
   f.dateFormat = m.resetsAt - now < 86400 ? 'HH:mm' : 'EEE HH:mm';
-  return (m.likely ? '≈ ' : '↻ ') + f.string(new Date(m.resetsAt * 1000));
+  const at = f.string(new Date(m.resetsAt * 1000));
+  return compact ? (m.likely ? '≈' : '') + at : (m.likely ? '≈ ' : '↻ ') + at;
 }
 
 // ---------- drawing ----------
@@ -126,13 +127,19 @@ function text(parent, value, size, color, bold) {
   t.textColor = color; t.lineLimit = 1; t.minimumScaleFactor = 0.6;
   return t;
 }
+// One centred line: a vertical stack does not centre its text, so each line gets spacers.
+function centred(parent, value, font, color) {
+  const line = parent.addStack(); line.addSpacer();
+  const t = line.addText(value); t.font = font; t.textColor = color; t.lineLimit = 1; t.minimumScaleFactor = 0.6;
+  line.addSpacer();
+  return t;
+}
 function dial(parent, m, color, label, size) {
   const s = parent.addStack(); s.size = new Size(size, size);
   s.backgroundImage = ring(m, 180, color);
-  s.layoutVertically(); s.centerAlignContent(); s.addSpacer();
-  const n = text(s, m.percent === null ? '–' : String(Math.round(m.percent)), 0, INK);
-  n.font = Font.semiboldRoundedSystemFont(size * (label ? 0.23 : 0.25));
-  if (label) text(s, m.mark + label, 0, INK).font = Font.mediumSystemFont(size * 0.15);
+  s.layoutVertically(); s.addSpacer();
+  centred(s, m.percent === null ? '–' : String(Math.round(m.percent)), Font.semiboldRoundedSystemFont(size * (label ? 0.27 : 0.3)), INK);
+  if (label) centred(s, m.mark + label, Font.mediumSystemFont(size * 0.18), INK);
   s.addSpacer();
   return s;
 }
@@ -177,16 +184,22 @@ function build(family, result) {
       row.addSpacer(); w.addSpacer(3);
     }
   } else {
-    const row = w.addStack();
-    for (const m of list) {
+    // Three groups (Claude, Gemini, agy Claude/GPT), each a 5h and a 7d ring with its reset below.
+    const row = w.addStack(); row.centerAlignContent();
+    for (const [name, pair] of [['Claude', [c5, c7]], ['Gemini', [g5, g7]], ['agy C/G', [o5, o7]]]) {
       row.addSpacer();
-      const col = row.addStack(); col.layoutVertically(); col.centerAlignContent();
-      dial(col, m, COLORS[m.id], null, 44);
-      col.addSpacer(4);
-      for (const [value, color, bold] of [[m.mark + m.title, INK, true], [resetText(m), SOFT, false]]) {
-        const line = col.addStack(); line.size = new Size(50, 0);
-        line.addSpacer(); text(line, value, 9, color, bold); line.addSpacer();
-      }
+      const group = row.addStack(); group.layoutVertically();
+      const head = group.addStack(); head.size = new Size(100, 0);
+      head.addSpacer(); text(head, name, 11, INK, true); head.addSpacer();
+      group.addSpacer(4);
+      const pairRow = group.addStack();
+      pair.forEach((m, i) => {
+        if (i) pairRow.addSpacer(4);
+        const col = pairRow.addStack(); col.layoutVertically(); col.size = new Size(48, 0);
+        const ringRow = col.addStack(); ringRow.addSpacer(); dial(ringRow, m, COLORS[m.id], m.span, 44); ringRow.addSpacer();
+        col.addSpacer(3);
+        centred(col, resetText(m, true), Font.systemFont(9), SOFT);
+      });
     }
     row.addSpacer();
   }

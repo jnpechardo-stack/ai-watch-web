@@ -672,10 +672,11 @@ async function testWidget() {
       other_5h: { used_percentage: 10, resets_at: NOW + 3600 }, other_7d: { used_percentage: 60, resets_at: NOW + 3 * 86400, likely_resets_at: NOW + 86400 + 600 } } }); },
   });
   const rt = resets.addedTexts;
-  ok('widget shows agy Claude/GPT rings', rt.some((t) => t.includes('agy C/G 7d')) && rt.some((t) => t.includes('agy C/G 5h')), rt);
+  ok('widget medium groups Claude, Gemini and agy C/G', ['Claude', 'Gemini', 'agy C/G'].every((g) => rt.includes(g)), rt);
+  ok('widget rings carry 5h and 7d labels', rt.filter((t) => /(5h|7d)$/.test(t)).length === 6, rt);
   ok('widget unused agy window says first use', rt.filter((t) => t === 'first use').length === 2, rt);
-  ok('widget agy likely reset marked ≈', rt.some((t) => t.startsWith('≈ ')), rt);
-  ok('widget Claude reset marked ↻', rt.some((t) => t.startsWith('↻ ')), rt);
+  ok('widget agy likely reset marked ≈', rt.filter((t) => t.startsWith('≈')).length === 1, rt);
+  ok('widget reported resets have no marker in medium', rt.some((t) => /^(\w{3} )?\d\d:\d\d$/.test(t)), rt);
 
   // No token
   const noTok = await runWidget({ widgetFamily: 'small' });
