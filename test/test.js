@@ -970,6 +970,20 @@ async function testAgentCornerWidget() {
     onRequest: route(makeFeed(NOW - 600, fiveAgents)),
   });
   ok('ac widget stale feed shows Mac offline', stale.addedTexts.some((t) => t.includes('Mac offline')), stale.addedTexts);
+  {
+    // GitHub refuses the token while a saved feed exists: say "Token rejected", not "Mac offline"
+    const saved = new Map([['/docs/agentcorner-cache.json', makeFeed(NOW - 3600, fiveAgents)]]);
+    const rej = await runWidget({
+      file: FILE, widgetFamily: 'medium', files: saved,
+      keychain: new Map([['aiwatch.token', VALID_PAT]]),
+      onRequest: async (req) => {
+        if (String(req.url).includes('agents.json')) { req.response = { statusCode: 401 }; return '{}'; }
+        return route(makeFeed(NOW - 60, fiveAgents))(req);
+      },
+    });
+    ok('ac widget failed fetch with saved feed names the problem, not Mac offline',
+      rej.addedTexts.some((t) => t.startsWith('Token rejected · saved')) && !rej.addedTexts.some((t) => t.includes('Mac offline')), rej.addedTexts);
+  }
   ok('ac widget stale feed dims all characters to 45%',
     stale.setWidgetResult.stacks[0].stacks.every((c) =>
       c.images[0].imageOpacity === 0.45 && c.texts.every((t) => t.textOpacity === 0.45)));

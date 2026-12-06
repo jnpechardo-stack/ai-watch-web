@@ -218,12 +218,12 @@ function addText(parent, value, size, color, opts) {
 function footerText(data, problem) {
   if (!data || !data.published_at) return problem || 'Agent Corner';
   const age = Math.max(0, Math.floor(now - data.published_at));
-  if (age > STALE_AFTER) {
-    const f = new DateFormatter();
-    f.dateFormat = 'HH:mm';
-    return 'Mac offline since ' + f.string(new Date(data.published_at * 1000));
-  }
-  if (problem) return problem;
+  const f = new DateFormatter();
+  f.dateFormat = 'HH:mm';
+  const at = f.string(new Date(data.published_at * 1000));
+  // A failed fetch (token rejected, no network) shows saved data: say why, not "Mac offline".
+  if (problem) return age > STALE_AFTER ? problem + ' · saved ' + at : problem;
+  if (age > STALE_AFTER) return 'Mac offline since ' + at;
   if (age < 60) return 'Updated <1m ago';
   return 'Updated ' + Math.floor(age / 60) + 'm ago';
 }
