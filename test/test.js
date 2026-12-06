@@ -892,19 +892,14 @@ async function testAgentCornerWidget() {
     keychain: new Map([['aiwatch.token', VALID_PAT]]),
     onRequest: route(makeFeed(NOW - 180, fiveAgents)),
   });
-  ok('ac widget large has a row of 3 active agents, then the 4th active and the idle one',
-    lg.setWidgetResult.stacks.length === 2 &&
-    lg.setWidgetResult.stacks[0].stacks.length === 3 &&
-    lg.setWidgetResult.stacks[1].stacks.length === 2 &&
-    lg.setWidgetResult.stacks[1].stacks[1].texts[0].text === 'Clover');
-  ok('ac widget large does not count a shown idle agent in the footer', !lg.addedTexts.some((t) => t.includes('idle')), lg.addedTexts);
-  const lgCells = lg.setWidgetResult.stacks[0].stacks.concat(lg.setWidgetResult.stacks[1].stacks.slice(0, 1));
-  ok('ac widget large shows titles and per-stack urls',
-    lgCells[0].texts.some((t) => t.text === 'Approve migration') &&
-    lgCells[0].url === R_WAIT &&
-    !lgCells[2].url &&
-    lgCells[3].url === R_CHEER &&
-    !lgCells.some((c) => c.texts[0].text === 'Clover'));
+  const lgRows = lg.setWidgetResult.stacks;
+  const lgCells = lgRows.flatMap((r) => r.stacks).filter((c) => c.texts && c.texts.length);
+  ok('ac widget large: 3 x 2 grid, active agents only, short row padded to 3',
+    lgRows.length === 2 && lgRows.every((r) => r.stacks.length === 3) && lgCells.length === 4 &&
+    !lgCells.some((c) => c.texts[0].text === 'Clover'), lgRows.map((r) => r.stacks.length));
+  ok('ac widget large: no titles, no Updated or idle text, per-stack urls',
+    !lg.addedTexts.includes('Approve migration') && !lg.addedTexts.some((t) => /Updated|idle/.test(t)) &&
+    lgCells[0].url === R_WAIT && !lgCells[2].url && lgCells[3].url === R_CHEER, lg.addedTexts);
   {
     // 14 agents (10 working, 4 idle): 6 slots, all working; 4 more active and 4 idle counted in the footer
     const lots = Array.from({ length: 14 }, (_, i) => ({ name: 'A' + i, species: i % 7, palette: i % 6,
@@ -912,7 +907,7 @@ async function testAgentCornerWidget() {
     const big = await runWidget({ file: FILE, widgetFamily: 'large', keychain: new Map([['aiwatch.token', VALID_PAT]]), onRequest: route(makeFeed(NOW - 60, lots)) });
     const rows = big.setWidgetResult.stacks;
     ok('ac widget large shows 6 agents in 2 rows of 3', rows.length === 2 && rows.every((r) => r.stacks.length === 3), rows.map((r) => r.stacks.length));
-    ok('ac widget large footer counts agents left out', big.addedTexts.some((t) => t.includes('+4 more') && t.includes('4 idle')), big.addedTexts);
+    ok('ac widget large footer shows only agents left out', big.addedTexts.includes('+4 more'), big.addedTexts);
   }
 
   // More active agents than slots: needs-you first, then working, then done; idle never take a slot
@@ -953,9 +948,9 @@ async function testAgentCornerWidget() {
     keychain: new Map([['aiwatch.token', VALID_PAT]]),
     onRequest: route(makeFeed(NOW - 60, many.slice(0, 2))),
   });
-  ok('ac widget all-idle shows No active tasks and the idle count',
-    idleOnly.addedTexts.includes('No active tasks') &&
-    idleOnly.addedTexts.some((t) => t.includes('2 idle')) &&
+  ok('ac widget all-idle says no agent is working, nothing else',
+    idleOnly.addedTexts.includes('No agent is working at the moment') &&
+    !idleOnly.addedTexts.some((t) => /idle|Updated/.test(t)) &&
     idleOnly.setWidgetResult.url === 'https://jnpechardo-stack.github.io/ai-watch-web/agents/' &&
     idleOnly.setWidgetResult.stacks.length === 0, idleOnly.addedTexts);
   const none = await runWidget({
@@ -965,7 +960,7 @@ async function testAgentCornerWidget() {
     onRequest: route(makeFeed(NOW - 60, [])),
   });
   ok('ac widget no sessions shows No sessions running',
-    none.addedTexts.includes('No sessions running') && !none.addedTexts.includes('No active tasks'), none.addedTexts);
+    none.addedTexts.includes('No agent is working at the moment'), none.addedTexts);
 
   // Stale feed (>7m) shows "Mac offline" and dims all characters to 45%
   const stale = await runWidget({

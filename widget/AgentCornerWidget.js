@@ -244,6 +244,7 @@ function addAgentCell(parent, agent, sprites, opts) {
   }
   col.addSpacer(3);
   addText(col, agent.name, opts.nameSize, INK, { bold: true, dim, center: true });
+  if (opts.width) col.size = new Size(opts.width, 0);
   if (opts.showTitle && agent.title) {
     col.addSpacer(1);
     addText(col, agent.title, 9, MUTED, { lines: opts.titleLines || 2, dim, center: true });
@@ -278,11 +279,9 @@ function build(family, result) {
 
   if (!sorted.length) {
     w.addSpacer();
-    addText(w, 'Agent Corner', 13, INK, { bold: true, center: true });
-    w.addSpacer(2);
-    addText(w, all.length ? 'No active tasks' : 'No sessions running', 12, MUTED, { lines: 2, center: true });
+    addText(w, 'No agent is working at the moment', 13, MUTED, { lines: 2, center: true });
     w.addSpacer();
-    addText(w, (idle > 0 ? idle + ' idle · ' : '') + footerText(result.data, result.problem), 9, MUTED, { center: true });
+    if (offline || result.problem) addText(w, footerText(result.data, result.problem), 9, MUTED, { center: true });
     return w;
   }
 
@@ -304,18 +303,20 @@ function build(family, result) {
     const meta = MOOD_INFO[first.mood] || MOOD_INFO.resting;
     addText(w, meta.label, 10, meta.color, { bold: first.mood === 'waiting', dim, center: true });
   } else if (family === 'large') {
-    // Up to 6 agents, 3 columns by 2 rows: active ones first, then idle ones fill any spare slots.
-    const LARGE_SLOTS = 6, COLS = 3;
-    const idleList = all.filter((a) => !ACTIVE_MOODS.includes(a.mood));
-    const shown = sorted.concat(idleList).slice(0, LARGE_SLOTS);
-    extra = Math.max(0, sorted.length - LARGE_SLOTS);
-    idleHidden = idle - shown.filter((a) => !ACTIVE_MOODS.includes(a.mood)).length;
+    // Up to 6 active agents on a fixed 3 x 2 grid: sprite, name and status only.
+    // Fixed cell widths, and empty cells pad a short row, so the columns line up.
+    const SLOTS = 6, COLS = 3, CELL = 96;
+    const shown = sorted.slice(0, SLOTS);
+    extra = Math.max(0, sorted.length - SLOTS);
+    idleHidden = 0;
     for (let r = 0; r < shown.length; r += COLS) {
-      if (r > 0) w.addSpacer(14);
+      if (r > 0) w.addSpacer(18);
       const row = w.addStack();
-      for (const agent of shown.slice(r, r + COLS)) {
+      const cells = shown.slice(r, r + COLS);
+      for (let c = 0; c < COLS; c++) {
         row.addSpacer();
-        addAgentCell(row, agent, result.sprites, { offline, imgSize: 60, nameSize: 13, statusSize: 10, showTitle: true, titleLines: 2 });
+        if (cells[c]) addAgentCell(row, cells[c], result.sprites, { offline, imgSize: 60, nameSize: 13, statusSize: 11, width: CELL });
+        else row.addStack().size = new Size(CELL, 0);
       }
       row.addSpacer();
     }
@@ -331,6 +332,14 @@ function build(family, result) {
   }
   w.addSpacer();
 
+  // Large keeps only what needs attention: offline/problem, or agents that did not fit.
+  if (family === 'large') {
+    const parts = [];
+    if (offline || result.problem) parts.push(footerText(result.data, result.problem));
+    if (extra > 0) parts.push('+' + extra + ' more');
+    if (parts.length) addText(w, parts.join(' · '), 9, MUTED, { center: true });
+    return w;
+  }
   let foot = footerText(result.data, result.problem);
   if (extra > 0) foot += ' · +' + extra + ' more';
   if (idleHidden > 0) foot += ' · ' + idleHidden + ' idle';
