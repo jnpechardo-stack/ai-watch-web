@@ -524,10 +524,11 @@ async function runWidget(options) {
       layoutVertically() {},
       centerAlignContent() {},
       topAlignContent() {},
-      addSpacer() {},
-      addStack() { const child = makeStack(); s.stacks.push(child); return child; },
-      addImage(img) { return makeImage(img, s); },
-      addText(val) { return makeText(val, s); },
+      items: [],
+      addSpacer(n) { s.items.push(n === undefined ? 'flex' : 'gap'); },
+      addStack() { const child = makeStack(); s.stacks.push(child); s.items.push('stack'); return child; },
+      addImage(img) { s.items.push('image'); return makeImage(img, s); },
+      addText(val) { s.items.push('text'); return makeText(val, s); },
     };
     allStacks.push(s);
     return s;
@@ -797,6 +798,10 @@ async function testAgentCornerWidget() {
   const NOW = Math.floor(Date.now() / 1000);
   const VALID_PAT = 'github_pat_' + 'A1b2_'.repeat(8);
   const FILE = 'widget/AgentCornerWidget.js';
+  // A cell keeps each item in its own centred row: gather texts and images from those rows.
+  const cell = (c) => ({ ...c, texts: [...c.texts, ...c.stacks.flatMap((r) => r.texts)],
+    images: [...c.images, ...c.stacks.flatMap((r) => r.images)] });
+  const cellsOf = (row) => row.stacks.map(cell);
   const SPRITES_CACHE_PATH = '/docs/agentcorner-sprites.json';
   const spritesRaw = fs.readFileSync(path.join(ROOT, 'agents/sprites.json'), 'utf8');
 
@@ -864,7 +869,12 @@ async function testAgentCornerWidget() {
   });
   ok('ac widget medium has 1 row with 4 agent stacks',
     med.setWidgetResult.stacks.length === 1 && med.setWidgetResult.stacks[0].stacks.length === 4);
-  const medCells = med.setWidgetResult.stacks[0].stacks;
+  const medCells = cellsOf(med.setWidgetResult.stacks[0]);
+  ok('ac widget cells centre sprite, name and status: each in a row with flexible space both sides',
+    medCells.every((c) => c.stacks.length >= 3 &&
+      c.stacks.every((r) => JSON.stringify(r.items) === '["flex","image","flex"]' || JSON.stringify(r.items) === '["flex","text","flex"]')) &&
+    medCells.every((c) => c.size && c.size.width === 68),
+    medCells.map((c) => c.stacks.map((r) => r.items)));
   ok('ac widget medium orders waiting first',
     JSON.stringify(medCells.map((c) => c.texts[0].text)) === JSON.stringify(['Pixel', 'Mochi', 'Nori', 'Bramble']),
     medCells.map((c) => c.texts.map((t) => t.text)));
@@ -878,10 +888,10 @@ async function testAgentCornerWidget() {
     medCells[2].images[0].imageOpacity === 0.45 &&
     medCells[2].texts.every((t) => t.textOpacity === 0.45));
   ok('ac widget medium background opens the Agents page', med.setWidgetResult.url === 'https://jnpechardo-stack.github.io/ai-watch-web/agents/');
-  ok('ac widget medium hides the idle agent, counts it, and shows Updated 3m ago',
+  ok('ac widget medium: idle agent left out only for lack of room (+1 more), shows Updated 3m ago',
     !medCells.some((c) => c.texts[0].text === 'Clover') &&
-    med.addedTexts.some((t) => t.includes('1 idle')) &&
-    !med.addedTexts.some((t) => t.includes('more')) &&
+    !med.addedTexts.some((t) => t.includes('idle')) &&
+    med.addedTexts.some((t) => t.includes('+1 more')) &&
     med.addedTexts.some((t) => t.includes('Updated 3m ago')),
     med.addedTexts);
 
@@ -893,24 +903,24 @@ async function testAgentCornerWidget() {
     onRequest: route(makeFeed(NOW - 180, fiveAgents)),
   });
   const lgRows = lg.setWidgetResult.stacks;
-  const lgCells = lgRows.flatMap((r) => r.stacks).filter((c) => c.texts && c.texts.length);
-  ok('ac widget large: 3 x 2 grid, active agents only, short row padded to 3',
-    lgRows.length === 2 && lgRows.every((r) => r.stacks.length === 3) && lgCells.length === 4 &&
-    !lgCells.some((c) => c.texts[0].text === 'Clover'), lgRows.map((r) => r.stacks.length));
+  const lgCells = lgRows.flatMap(cellsOf).filter((c) => c.texts.length);
+  ok('ac widget large: 3 x 2 grid, active agents first, idle one fills a spare slot, short row padded to 3',
+    lgRows.length === 2 && lgRows.every((r) => r.stacks.length === 3) && lgCells.length === 5 &&
+    lgCells[4].texts[0].text === 'Clover', lgRows.map((r) => r.stacks.length));
   ok('ac widget large: no titles, no Updated or idle text, per-stack urls',
     !lg.addedTexts.includes('Approve migration') && !lg.addedTexts.some((t) => /Updated|idle/.test(t)) &&
     lgCells[0].url === R_WAIT && !lgCells[2].url && lgCells[3].url === R_CHEER, lg.addedTexts);
   {
-    // 14 agents (10 working, 4 idle): 6 slots, all working; 4 more active and 4 idle counted in the footer
+    // 14 agents (10 working, 4 idle): 6 slots, all working; the 8 left out counted in the footer
     const lots = Array.from({ length: 14 }, (_, i) => ({ name: 'A' + i, species: i % 7, palette: i % 6,
       mood: i < 10 ? 'working' : 'resting', title: 't' + i, folder: 'f', remote: 'https://claude.ai/code/session_Lots' + String(i).padStart(4, '0') + 'z', background: false }));
     const big = await runWidget({ file: FILE, widgetFamily: 'large', keychain: new Map([['aiwatch.token', VALID_PAT]]), onRequest: route(makeFeed(NOW - 60, lots)) });
     const rows = big.setWidgetResult.stacks;
     ok('ac widget large shows 6 agents in 2 rows of 3', rows.length === 2 && rows.every((r) => r.stacks.length === 3), rows.map((r) => r.stacks.length));
-    ok('ac widget large footer shows only agents left out', big.addedTexts.includes('+4 more'), big.addedTexts);
+    ok('ac widget large footer shows only agents left out', big.addedTexts.includes('+8 more'), big.addedTexts);
   }
 
-  // More active agents than slots: needs-you first, then working, then done; idle never take a slot
+  // More active agents than slots: needs-you first, then working, then done; idle only fill spare slots
   const R_X = (n) => 'https://claude.ai/code/session_Many000' + n + 'z';
   const many = [
     { name: 'IdleA', species: 0, palette: 0, mood: 'resting', title: '', folder: 'a', remote: R_X(1), background: false },
@@ -928,11 +938,11 @@ async function testAgentCornerWidget() {
     onRequest: route(makeFeed(NOW - 60, many)),
   });
   ok('ac widget medium picks needs-you then working agents over done and idle',
-    JSON.stringify(manyMed.setWidgetResult.stacks[0].stacks.map((c) => c.texts[0].text)) ===
+    JSON.stringify(cellsOf(manyMed.setWidgetResult.stacks[0]).map((c) => c.texts[0].text)) ===
       JSON.stringify(['WaitA', 'WorkA', 'WorkB', 'WorkC']),
-    manyMed.setWidgetResult.stacks[0].stacks.map((c) => c.texts[0].text));
-  ok('ac widget medium footer counts hidden active and idle agents',
-    manyMed.addedTexts.some((t) => t.includes('+1 more') && t.includes('2 idle')), manyMed.addedTexts);
+    cellsOf(manyMed.setWidgetResult.stacks[0]).map((c) => c.texts[0].text));
+  ok('ac widget medium footer counts every agent left out',
+    manyMed.addedTexts.some((t) => t.includes('+3 more') && !t.includes('idle')), manyMed.addedTexts);
   const manySm = await runWidget({
     file: FILE,
     widgetFamily: 'small',
@@ -940,27 +950,31 @@ async function testAgentCornerWidget() {
     onRequest: route(makeFeed(NOW - 60, many)),
   });
   ok('ac widget small shows the agent that needs you', manySm.setWidgetResult.url === R_X(6));
+  ok('ac widget small counts the other agents as +N more', manySm.addedTexts.some((t) => t.includes('+6 more')), manySm.addedTexts);
 
-  // Sessions open but none active: "No active tasks"; no sessions at all: "No sessions running"
+  // Sessions open but none active: idle agents still show; no sessions at all: "No Claude sessions open"
   const idleOnly = await runWidget({
     file: FILE,
     widgetFamily: 'medium',
     keychain: new Map([['aiwatch.token', VALID_PAT]]),
     onRequest: route(makeFeed(NOW - 60, many.slice(0, 2))),
   });
-  ok('ac widget all-idle says no agent is working, nothing else',
-    idleOnly.addedTexts.includes('No agent is working at the moment') &&
-    !idleOnly.addedTexts.some((t) => /idle|Updated/.test(t)) &&
-    idleOnly.setWidgetResult.url === 'https://jnpechardo-stack.github.io/ai-watch-web/agents/' &&
-    idleOnly.setWidgetResult.stacks.length === 0, idleOnly.addedTexts);
+  const idleCells = idleOnly.setWidgetResult.stacks.length ? cellsOf(idleOnly.setWidgetResult.stacks[0]) : [];
+  ok('ac widget all-idle still shows the idle agents (at least one)',
+    !idleOnly.addedTexts.includes('No Claude sessions open') &&
+    JSON.stringify(idleCells.map((c) => c.texts[0].text)) === JSON.stringify(['IdleB', 'IdleA']) &&
+    idleCells[0].texts.some((t) => t.text === 'Idle'),
+    idleCells.map((c) => c.texts.map((t) => t.text)));
+  const idleSm = await runWidget({ file: FILE, widgetFamily: 'small', keychain: new Map([['aiwatch.token', VALID_PAT]]), onRequest: route(makeFeed(NOW - 60, many.slice(0, 2))) });
+  ok('ac widget small all-idle shows one idle agent', idleSm.addedTexts.includes('IdleB') && idleSm.setWidgetResult.url === R_X(2), idleSm.addedTexts);
   const none = await runWidget({
     file: FILE,
     widgetFamily: 'medium',
     keychain: new Map([['aiwatch.token', VALID_PAT]]),
     onRequest: route(makeFeed(NOW - 60, [])),
   });
-  ok('ac widget no sessions shows No sessions running',
-    none.addedTexts.includes('No agent is working at the moment'), none.addedTexts);
+  ok('ac widget no sessions shows No Claude sessions open',
+    none.addedTexts.includes('No Claude sessions open'), none.addedTexts);
 
   // Stale feed (>7m) shows "Mac offline" and dims all characters to 45%
   const stale = await runWidget({
@@ -985,7 +999,7 @@ async function testAgentCornerWidget() {
       rej.addedTexts.some((t) => t.startsWith('Token rejected · saved')) && !rej.addedTexts.some((t) => t.includes('Mac offline')), rej.addedTexts);
   }
   ok('ac widget stale feed dims all characters to 45%',
-    stale.setWidgetResult.stacks[0].stacks.every((c) =>
+    cellsOf(stale.setWidgetResult.stacks[0]).every((c) =>
       c.images[0].imageOpacity === 0.45 && c.texts.every((t) => t.textOpacity === 0.45)));
 
   // Unsafe remote: javascript:alert(1) yields no url

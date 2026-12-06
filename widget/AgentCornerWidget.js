@@ -20,7 +20,6 @@ const MOOD_ORDER = { waiting: 0, working: 1, cheering: 2, sleeping: 3, resting: 
 const MOODS = Object.keys(MOOD_ORDER);
 // Tapping the widget outside a character opens the full Agent Corner page.
 const PAGE_URL = 'https://jnpechardo-stack.github.io/ai-watch-web/agents/';
-const ACTIVE_MOODS = ['waiting', 'working', 'cheering'];
 const REMOTE_RE = /^https:\/\/claude\.ai\/code\/session_[A-Za-z0-9]{8,64}$/;
 const HEX_RE = /^#[0-9a-f]{6}$/;
 
@@ -228,29 +227,45 @@ function footerText(data, problem) {
   return 'Updated ' + Math.floor(age / 60) + 'm ago';
 }
 
+// Scriptable does not centre items in a vertical stack reliably: put each one in its own
+// row with flexible space on both sides.
+function centredRow(col) {
+  const row = col.addStack(); // stacks are horizontal by default
+  row.addSpacer();
+  return row;
+}
+
 function addAgentCell(parent, agent, sprites, opts) {
   const col = parent.addStack();
   col.layoutVertically();
   col.centerAlignContent();
+  if (opts.width) col.size = new Size(opts.width, 0);
   if (agent.remote) col.url = agent.remote;
   const dim = opts.offline || !agent.remote;
   // Whole-number scale so pixel art stays sharp (drawn size = shown size).
   const img = drawSprite(sprites, agent.species, agent.palette, agent.mood, opts.imgSize / 20);
   if (img) {
-    const iw = col.addImage(img);
+    const r = centredRow(col);
+    const iw = r.addImage(img);
     iw.imageSize = new Size(opts.imgSize, opts.imgSize);
     iw.centerAlignImage();
     if (dim) iw.imageOpacity = 0.45;
+    r.addSpacer();
   }
   col.addSpacer(3);
-  addText(col, agent.name, opts.nameSize, INK, { bold: true, dim, center: true });
-  if (opts.width) col.size = new Size(opts.width, 0);
+  let r = centredRow(col);
+  addText(r, agent.name, opts.nameSize, INK, { bold: true, dim, center: true });
+  r.addSpacer();
   if (opts.showTitle && agent.title) {
     col.addSpacer(1);
-    addText(col, agent.title, 9, MUTED, { lines: opts.titleLines || 2, dim, center: true });
+    r = centredRow(col);
+    addText(r, agent.title, 9, MUTED, { lines: opts.titleLines || 2, dim, center: true });
+    r.addSpacer();
   }
   const meta = MOOD_INFO[agent.mood] || MOOD_INFO.resting;
-  addText(col, meta.label, opts.statusSize, meta.color, { bold: agent.mood === 'waiting', dim, center: true });
+  r = centredRow(col);
+  addText(r, meta.label, opts.statusSize, meta.color, { bold: agent.mood === 'waiting', dim, center: true });
+  r.addSpacer();
   return col;
 }
 
@@ -270,25 +285,24 @@ function build(family, result) {
     return w;
   }
 
-  // Only active sessions take a slot (needs you, working, just done), in that order;
-  // idle ones are counted in the footer instead.
-  const all = sortAgents(result.data.agents);
-  const sorted = all.filter((a) => ACTIVE_MOODS.includes(a.mood));
-  const idle = all.length - sorted.length;
+  // Active sessions first (needs you, working, just done), then idle ones fill spare slots,
+  // so an open session always shows even while it waits for your next message.
+  const sorted = sortAgents(result.data.agents);
   const offline = Math.max(0, Math.floor(now - result.data.published_at)) > STALE_AFTER;
 
   if (!sorted.length) {
     w.addSpacer();
-    addText(w, 'No agent is working at the moment', 13, MUTED, { lines: 2, center: true });
+    addText(w, 'No Claude sessions open', 13, MUTED, { lines: 2, center: true });
     w.addSpacer();
     if (offline || result.problem) addText(w, footerText(result.data, result.problem), 9, MUTED, { center: true });
     return w;
   }
 
-  let extra = 0, idleHidden = idle;
+  let extra = 0;
   w.addSpacer();
   if (family === 'small') {
     const first = sorted[0];
+    extra = sorted.length - 1;
     if (first.remote) w.url = first.remote;
     const dim = offline || !first.remote;
     const img = drawSprite(result.sprites, first.species, first.palette, first.mood, 3);
@@ -303,12 +317,11 @@ function build(family, result) {
     const meta = MOOD_INFO[first.mood] || MOOD_INFO.resting;
     addText(w, meta.label, 10, meta.color, { bold: first.mood === 'waiting', dim, center: true });
   } else if (family === 'large') {
-    // Up to 6 active agents on a fixed 3 x 2 grid: sprite, name and status only.
+    // Up to 6 agents on a fixed 3 x 2 grid: sprite, name and status only.
     // Fixed cell widths, and empty cells pad a short row, so the columns line up.
     const SLOTS = 6, COLS = 3, CELL = 96;
     const shown = sorted.slice(0, SLOTS);
     extra = Math.max(0, sorted.length - SLOTS);
-    idleHidden = 0;
     for (let r = 0; r < shown.length; r += COLS) {
       if (r > 0) w.addSpacer(18);
       const row = w.addStack();
@@ -326,7 +339,7 @@ function build(family, result) {
     const row = w.addStack();
     for (const agent of shown) {
       row.addSpacer();
-      addAgentCell(row, agent, result.sprites, { offline, imgSize: 40, nameSize: 11, statusSize: 9, showTitle: false });
+      addAgentCell(row, agent, result.sprites, { offline, imgSize: 40, nameSize: 11, statusSize: 9, showTitle: false, width: 68 });
     }
     row.addSpacer();
   }
@@ -342,7 +355,6 @@ function build(family, result) {
   }
   let foot = footerText(result.data, result.problem);
   if (extra > 0) foot += ' · +' + extra + ' more';
-  if (idleHidden > 0) foot += ' · ' + idleHidden + ' idle';
   addText(w, foot, 9, MUTED, { center: true });
   return w;
 }
