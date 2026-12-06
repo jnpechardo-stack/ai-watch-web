@@ -875,6 +875,15 @@ async function testAgentCornerWidget() {
       c.stacks.every((r) => JSON.stringify(r.items) === '["flex","image","flex"]' || JSON.stringify(r.items) === '["flex","text","flex"]')) &&
     medCells.every((c) => c.size && c.size.width === 68),
     medCells.map((c) => c.stacks.map((r) => r.items)));
+  {
+    // Taps on the sprite or text must open the session, not fall through to the Agents page.
+    const raw = med.setWidgetResult.stacks[0].stacks;
+    const linksIn = (c) => [c.url, ...c.stacks.map((r) => r.url), ...c.stacks.flatMap((r) => [...r.images, ...r.texts].map((x) => x.url))];
+    ok('ac widget every row, sprite and text in a cell opens that session',
+      linksIn(raw[0]).every((u) => u === R_WAIT) && linksIn(raw[1]).every((u) => u === R_WORK) &&
+      linksIn(raw[3]).every((u) => u === R_CHEER), raw.map(linksIn));
+    ok('ac widget cell without a session has no link anywhere', linksIn(raw[2]).every((u) => !u), linksIn(raw[2]));
+  }
   ok('ac widget medium orders waiting first',
     JSON.stringify(medCells.map((c) => c.texts[0].text)) === JSON.stringify(['Pixel', 'Mochi', 'Nori', 'Bramble']),
     medCells.map((c) => c.texts.map((t) => t.text)));

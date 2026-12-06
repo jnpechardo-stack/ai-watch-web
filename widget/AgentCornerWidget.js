@@ -229,43 +229,48 @@ function footerText(data, problem) {
 
 // Scriptable does not centre items in a vertical stack reliably: put each one in its own
 // row with flexible space on both sides.
-function centredRow(col) {
+function centredRow(col, url) {
   const row = col.addStack(); // stacks are horizontal by default
+  if (url) row.url = url;
   row.addSpacer();
   return row;
 }
 
+// A character's session link goes on its stack, every row and every item in it: a tap on an
+// item without its own link otherwise falls through to the widget's link (the Agents page).
 function addAgentCell(parent, agent, sprites, opts) {
   const col = parent.addStack();
   col.layoutVertically();
   col.centerAlignContent();
   if (opts.width) col.size = new Size(opts.width, 0);
-  if (agent.remote) col.url = agent.remote;
+  const url = agent.remote || null;
+  if (url) col.url = url;
   const dim = opts.offline || !agent.remote;
+  const line = (value, size, color, o) => {
+    const r = centredRow(col, url);
+    const t = addText(r, value, size, color, o);
+    if (url) t.url = url;
+    r.addSpacer();
+  };
   // Whole-number scale so pixel art stays sharp (drawn size = shown size).
   const img = drawSprite(sprites, agent.species, agent.palette, agent.mood, opts.imgSize / 20);
   if (img) {
-    const r = centredRow(col);
+    const r = centredRow(col, url);
     const iw = r.addImage(img);
     iw.imageSize = new Size(opts.imgSize, opts.imgSize);
     iw.centerAlignImage();
+    if (url) iw.url = url;
     if (dim) iw.imageOpacity = 0.45;
     r.addSpacer();
   }
   col.addSpacer(3);
-  let r = centredRow(col);
-  addText(r, agent.name, opts.nameSize, INK, { bold: true, dim, center: true });
-  r.addSpacer();
+  line(agent.name, opts.nameSize, INK, { bold: true, dim, center: true });
   if (opts.showTitle && agent.title) {
     col.addSpacer(1);
-    r = centredRow(col);
-    addText(r, agent.title, 9, MUTED, { lines: opts.titleLines || 2, dim, center: true });
-    r.addSpacer();
+    line(agent.title, 9, MUTED, { lines: opts.titleLines || 2, dim, center: true });
   }
   const meta = MOOD_INFO[agent.mood] || MOOD_INFO.resting;
-  r = centredRow(col);
-  addText(r, meta.label, opts.statusSize, meta.color, { bold: agent.mood === 'waiting', dim, center: true });
-  r.addSpacer();
+  line(meta.label, opts.statusSize, meta.color, { bold: agent.mood === 'waiting', dim, center: true });
   return col;
 }
 
