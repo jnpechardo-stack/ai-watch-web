@@ -1148,6 +1148,14 @@ async function testNotStarted() {
     ok('rounding: Claude 1% stays 1%', by.claude5.shown === '1%', by.claude5.shown);
     ok('unused: agy reset exactly 7d after reading says starts on first use', by.gemini7.countdown === 'starts on first use', by.gemini7);
     ok('unused: agy 1% with an earlier reset has started', by.gemini5.countdown.startsWith('resets'), by.gemini5);
+  }
+  {
+    // agy prints <1% used as 0%: a reset well inside the window means it started (seen 2026-12-07)
+    const T = 1700000000, D = 86400;
+    const pl = { schema: 1, published_at: T, claude: { saved_at: T, five_hour: null },
+      agy: { saved_at: T, gemini_7d: { used_percentage: 0, resets_at: T + 6 * D + 9 * 3600, likely_resets_at: T + 3 * D } } };
+    const g = core.meters(core.sanitize(pl), T).find((x) => x.id === 'gemini7');
+    ok('unused: agy 0% with an earlier reset has started', g.countdown === 'likely in 3d 0h' && g.note.startsWith('agy says '), g);
   }}
 
 async function testBadJson() {

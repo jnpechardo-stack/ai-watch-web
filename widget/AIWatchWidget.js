@@ -75,7 +75,7 @@ function meters(d) {
       // agy prints remaining percent rounded down, so an unused window can arrive as 1% used;
       // a reset exactly one window after the reading is the reliable sign.
       const length = title.endsWith('5h') ? 5 * 3600 : 7 * 86400;
-      const unused = agy && percent !== null && (percent === 0 || !!(w.resets_at && asOf && Math.abs(w.resets_at - asOf - length) <= 120));
+      const unused = agy && percent !== null && (w.resets_at > 0 && asOf ? Math.abs(w.resets_at - asOf - length) <= 120 : percent === 0); // 0% alone can be <1% used
       const num = percent === null ? '–' : agy && percent > 0 && percent <= 1 ? '<1' : String(Math.round(percent));
       const likely = agy && w && w.likely_resets_at && w.resets_at && w.likely_resets_at < w.resets_at ? w.likely_resets_at : null;
       return { id, title, short, span: title.slice(-2), percent, resetsAt: w && !passed && !unused ? (likely || w.resets_at) : null, likely: !!likely, unused, passed, stale: !asOf || now - asOf > 1800,

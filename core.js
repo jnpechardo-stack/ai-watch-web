@@ -160,9 +160,10 @@
   // "now + window", which moves on every reading, so there is no reset to show.
   // agy prints remaining percent rounded down (99.9% left prints as 99%), so an unused window
   // can arrive as 1% used; a reset exactly one window after the reading is the reliable sign.
+  // It also prints under 1% used as 0%, so 0% decides only when there is no reset time.
   function agyUnused(window_, length, asOf) {
-    if (window_.used_percentage <= 0) return true;
-    return !!(window_.resets_at && asOf && Math.abs(window_.resets_at - asOf - length) <= 120);
+    if (!(window_.resets_at > 0 && asOf)) return window_.used_percentage <= 0;
+    return Math.abs(window_.resets_at - asOf - length) <= 120;
   }
   // Percent text; agy's rounded-down reading of 1% means "above 0, up to 1".
   function percentText(provider, percent) {
